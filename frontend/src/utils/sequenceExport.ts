@@ -17,8 +17,41 @@ import {
   PIN_COLORS,
 } from "./pins";
 
-export const ROWS_PER_TABLE = 8000;
-export const MAX_SHOW_ROWS = 55000;
+// ---- Compact show format ----
+// The show is stored on the Arduino as a stream of bytes, not 4-byte rows:
+//   0x00-0xFB  one light change: (pin * 2) + 1 for ON (255), (pin * 2) for OFF (0)
+//   0xFC pin v one light change with any other value (dim levels)
+//   0xFD w     wait w ms (1-255) before the changes that follow
+//   0xFE lo hi wait lo + hi * 256 ms (256-65535) before the changes that follow
+// Most changes happen at the same instant as the one before and are plain
+// on/off, so they cost a single byte.
+export const TABLE_BITS = 14;
+export const BYTES_PER_TABLE = 1 << TABLE_BITS; // each table must stay under 32KB
+// Mega flash is 253,952 bytes and the sketch's own code takes about 4,500.
+export const MAX_SHOW_BYTES = 245000;
+
+export function packShow(
+  events: { timeMs: number; pin: number; value: number }[],
+): number[] {
+  const out: number[] = [];
+  let previousMs = 0;
+  for (const e of events) {
+    let wait = e.timeMs - previousMs;
+    while (wait > 65535) {
+      out.push(0xfe, 0xff, 0xff);
+      wait -= 65535;
+    }
+    if (wait > 255) out.push(0xfe, wait & 0xff, wait >> 8);
+    else if (wait > 0) out.push(0xfd, wait);
+    if ((e.value === 0 || e.value === 255) && e.pin >= 0 && e.pin <= 125) {
+      out.push(e.pin * 2 + (e.value === 255 ? 1 : 0));
+    } else {
+      out.push(0xfc, e.pin, e.value);
+    }
+    previousMs = e.timeMs;
+  }
+  return out;
+}
 
 export type SketchEvent = {
   timeMs: number;
@@ -32,6 +65,8 @@ export type SequenceBuild = {
   dimmablePins: number[];
   tricolor: { id: string; pins: [number, number, number]; color: string }[];
   warnings: string[];
+  // Size of the show once packed for the Arduino (see packShow).
+  showBytes: number;
 };
 
 const TRICOLOR_MIX_COLOR = true;
@@ -115,6 +150,7 @@ export function buildSequence(
       dimmablePins: Array.from(dimmable),
       tricolor: groups,
       warnings,
+      showBytes: 0,
     };
   }
 
@@ -222,9 +258,10 @@ export function buildSequence(
     }
   }
 
-  if (events.length > MAX_SHOW_ROWS) {
+  const showBytes = packShow(events).length;
+  if (showBytes > MAX_SHOW_BYTES) {
     warnings.push(
-      `This show has ${events.length.toLocaleString()} light changes, but the Arduino Mega can only hold about ${MAX_SHOW_ROWS.toLocaleString()} (the sketch will not fit in its flash). Most come from Fade and Alternate transitions, or a high Custom in-between count: every in-between that changes a pin adds a row. Lower the in-between count on those keyframes, or use Hold, Ripple or a sweep preset, which change each pin only once.`,
+      `This show has ${events.length.toLocaleString()} light changes, which pack to about ${Math.ceil(showBytes / 1024)} KB, but the Arduino Mega only has room for about ${Math.floor(MAX_SHOW_BYTES / 1024)} KB (the sketch will not fit in its flash). Most come from Fade and Alternate transitions, or a high Custom in-between count: every in-between that changes a pin adds a change. Lower the in-between count on those keyframes, or use Hold, Ripple or a sweep preset, which change each pin only once.`,
     );
   }
 
@@ -233,5 +270,6 @@ export function buildSequence(
     dimmablePins: Array.from(dimmable).sort((a, b) => a - b),
     tricolor: groups,
     warnings,
+    showBytes,
   };
 }
