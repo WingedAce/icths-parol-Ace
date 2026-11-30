@@ -20,9 +20,11 @@ import {
   totalLeds,
 } from "../utils/pins";
 import {
-  MAX_SHOW_ROWS,
-  ROWS_PER_TABLE,
+  BYTES_PER_TABLE,
+  MAX_SHOW_BYTES,
+  TABLE_BITS,
   buildSequence,
+  packShow,
   type SequenceBuild,
 } from "../utils/sequenceExport";
 
@@ -118,36 +120,31 @@ function generateSketch(
   );
   const loopMs = Math.max(durationMs, lastEventMs);
 
-  type Row = { wait: number; pin: number; value: number };
-  const allRows: Row[] = [];
-  let previousMs = 0;
-  for (const e of build.events) {
-    let wait = e.timeMs - previousMs;
-    while (wait > 65535) {
-      allRows.push({ wait: 65535, pin: 255, value: 0 });
-      wait -= 65535;
-    }
-    allRows.push({ wait, pin: e.pin, value: e.value });
-    previousMs = e.timeMs;
-  }
-
+  const bytes = packShow(build.events);
   const tables: string[] = [];
-  for (let start = 0; start < allRows.length; start += ROWS_PER_TABLE) {
+  for (let start = 0; start < bytes.length; start += BYTES_PER_TABLE) {
+    const chunk = bytes.slice(start, start + BYTES_PER_TABLE);
     const lines: string[] = [];
-    for (const r of allRows.slice(start, start + ROWS_PER_TABLE)) {
-      lines.push(`  { ${r.wait}, ${r.pin}, ${r.value} },`);
+    for (let i = 0; i < chunk.length; i += 24) {
+      lines.push(
+        "  " +
+          chunk
+            .slice(i, i + 24)
+            .map((v) => "0x" + v.toString(16).toUpperCase().padStart(2, "0"))
+            .join(", ") +
+          ",",
+      );
     }
     tables.push(
-      `const Event SHOW${tables.length}[] FAR_DATA = {\n${lines.join("\n")}\n};`,
+      `const uint8_t SHOW${tables.length}[] FAR_DATA = {\n${lines.join("\n")}\n};`,
     );
   }
 
   const showTable =
-    allRows.length > 0
+    bytes.length > 0
       ? `${tables.join("\n\n")}
 
-const uint32_t SHOW_LENGTH = ${allRows.length};
-const uint16_t ROWS_PER_TABLE = ${ROWS_PER_TABLE};
+const uint32_t SHOW_BYTES = ${bytes.length};
 
 uint32_t tableAddress(uint8_t t) {
   switch (t) {
@@ -155,40 +152,64 @@ ${tables.map((_, i) => `    case ${i}: return pgm_get_far_address(SHOW${i});`).j
   }
   return 0;
 }`
-      : `const uint32_t SHOW_LENGTH = 0;
-const uint16_t ROWS_PER_TABLE = ${ROWS_PER_TABLE};
+      : `const uint32_t SHOW_BYTES = 0;
 uint32_t tableAddress(uint8_t) { return 0; }`;
 
   return `// Engineered by I-Parol Synapse - Where intelligence meets illumination.
 
 #include <avr/pgmspace.h>
 
-// The show tables can total more than 64KB. In the normal PROGMEM area they push the
+// The show data can total more than 64KB. In the normal PROGMEM area it pushes the
 // Arduino core's own pin tables above 64KB, where its 16-bit reads fail and
-// pinMode/digitalWrite/analogWrite stop working. .fini2 puts them after all the code.
+// pinMode/digitalWrite/analogWrite stop working. .fini2 puts it after all the code.
 #define FAR_DATA __attribute__((section(".fini2"), used))
 
 const uint8_t LED_PINS[] = { ${pinList} };
 ${loop ? `const uint32_t LOOP_LENGTH_MS = ${loopMs};\n` : ""}
-struct Event {
-  uint16_t waitMs;
-  uint8_t pin;
-  uint8_t value;
-};
+// The show is a stream of bytes:
+//   0x00-0xFB  one light change: (pin * 2) + 1 turns the pin on, (pin * 2) turns it off
+//   0xFC pin v one light change with a dim level v
+//   0xFD w     wait w ms before the changes that follow
+//   0xFE lo hi wait lo + hi * 256 ms before the changes that follow
+#define TABLE_BITS ${TABLE_BITS}
+const uint16_t BYTES_PER_TABLE = ${BYTES_PER_TABLE};
 
 ${showTable}
 
 bool running = false;
 uint32_t startTime = 0;
-uint32_t nextRow = 0;
+uint32_t nextByte = 0;
 uint32_t rowTime = 0;
 
-void readRow(uint32_t index, Event &e) {
-  uint32_t address = tableAddress(index / ROWS_PER_TABLE) +
-                     (uint32_t)(index % ROWS_PER_TABLE) * sizeof(Event);
-  e.waitMs = pgm_read_word_far(address);
-  e.pin = pgm_read_byte_far(address + 2);
-  e.value = pgm_read_byte_far(address + 3);
+uint8_t readByte(uint32_t index) {
+  return pgm_read_byte_far(tableAddress((uint8_t)(index >> TABLE_BITS)) +
+                           (index & (BYTES_PER_TABLE - 1)));
+}
+
+// Plays every light change that is due by now. Returns true while more is left to play.
+bool playDue(uint32_t now) {
+  while (nextByte < SHOW_BYTES) {
+    uint8_t b = readByte(nextByte);
+    if (b == 0xFD) {
+      rowTime += readByte(nextByte + 1);
+      nextByte += 2;
+      continue;
+    }
+    if (b == 0xFE) {
+      rowTime += readByte(nextByte + 1) | ((uint16_t)readByte(nextByte + 2) << 8);
+      nextByte += 3;
+      continue;
+    }
+    if (rowTime > now) return true;
+    if (b == 0xFC) {
+      analogWrite(readByte(nextByte + 1), readByte(nextByte + 2));
+      nextByte += 3;
+    } else {
+      analogWrite(b >> 1, (b & 1) ? 255 : 0);
+      nextByte++;
+    }
+  }
+  return false;
 }
 
 void allOff() {
@@ -199,7 +220,7 @@ void allOff() {
 
 void startShow() {
   allOff();
-  nextRow = 0;
+  nextByte = 0;
   rowTime = 0;
   startTime = millis();
   running = true;
@@ -220,20 +241,11 @@ ${
       ? `void loop() {
   uint32_t now = millis() - startTime;
 
-  while (nextRow < SHOW_LENGTH) {
-    Event e;
-    readRow(nextRow, e);
-    uint32_t at = rowTime + e.waitMs;
-    if (at > now) return;
-    rowTime = at;
-    if (e.pin != 255) analogWrite(e.pin, e.value);
-    nextRow++;
-  }
-
+  if (playDue(now)) return;
   if (now < LOOP_LENGTH_MS) return;
 
   allOff();
-  nextRow = 0;
+  nextByte = 0;
   rowTime = 0;
   startTime += LOOP_LENGTH_MS;
   Serial.println(F("Show restarted"));
@@ -244,15 +256,7 @@ ${
 
   uint32_t now = millis() - startTime;
 
-  while (nextRow < SHOW_LENGTH) {
-    Event e;
-    readRow(nextRow, e);
-    uint32_t at = rowTime + e.waitMs;
-    if (at > now) return;
-    rowTime = at;
-    if (e.pin != 255) analogWrite(e.pin, e.value);
-    nextRow++;
-  }
+  if (playDue(now)) return;
 
   allOff();
   running = false;
@@ -450,8 +454,8 @@ function CodeGenerator({
                     } BPM · ${audioAnalysis.duration.toFixed(1)}s · `
                   : ""}
                 {build.events.length} event{build.events.length === 1 ? "" : "s"}{" "}
-                · about {Math.max(1, Math.ceil((build.events.length * 4) / 1024))} KB
-                of the Mega's flash (it has about {Math.floor((MAX_SHOW_ROWS * 4) / 1024)} KB free for a show)
+                · about {Math.max(1, Math.ceil(build.showBytes / 1024))} KB
+                of the Mega's flash (it has about {Math.floor(MAX_SHOW_BYTES / 1024)} KB free for a show)
               </p>
               {build.events.length === 0 && (
                 <p className="text-xs text-warn">
