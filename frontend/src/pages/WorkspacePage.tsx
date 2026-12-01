@@ -20,7 +20,7 @@ import Brand from "../components/Brand";
 import WinterBackdrop from "../components/WinterBackdrop";
 import SaveButton from "../components/SaveButton";
 
-import KeyframeGallery from "../components/KeyframeGallery";
+import TransitionFolders from "../components/TransitionFolders";
 import PinRemapNotice from "../components/PinRemapNotice";
 import { analogPinSet } from "../utils/pins";
 import {
@@ -81,7 +81,7 @@ import type {
   Zone,
 } from "../types";
 
-type GroupTab = "zones" | "pins" | "song" | "preview" | "gallery" | "code";
+type GroupTab = "zones" | "pins" | "song" | "preview" | "code";
 type Round = 1 | 2 | 3;
 
 const ROUNDS: Round[] = [1, 2, 3];
@@ -93,7 +93,6 @@ const GROUP_TABS: { id: GroupTab; label: string; round1Only?: boolean }[] = [
   { id: "pins", label: "Pins", round1Only: true },
   { id: "song", label: "Song" },
   { id: "preview", label: "Preview" },
-  { id: "gallery", label: "Gallery" },
   { id: "code", label: "Code" },
 ];
 
@@ -233,7 +232,7 @@ function WorkspacePage() {
   // length reaches every group almost at once.
   const special = useSpecialRound(specialOpen ? 2_000 : undefined);
   const isAdmin = useIsAdmin();
-  // The Special Round works like a round (Song, Preview, Gallery, Code) only
+  // The Special Round works like a round (Song, Preview, Code) only
   // while a developer has it unlocked, or while a developer's TEST RUN is on
   // (the database only reports a test run to developers, so regular users
   // never get it). Before that, only the locked screen (countdown) or, once
@@ -1513,26 +1512,22 @@ async function handleFile(
                   }
                   transitionLibrary={practiceSlot?.transitions ?? []}
                 />
-              </div>
-            )}
-
-            {!trialOpen && groupTab === "gallery" && animationChild && (
-              <div className="mx-auto max-w-5xl" inert={timedFinished || specialTimeUp || undefined}>
-                <KeyframeGallery
-                  key={animationChild.id}
-                  groupNode={currentNode}
-                  animationNode={animationChild}
-                  onFramesChange={(frames) => {
-                    if (!timedFrozen && !specialTimeUp) setNodeFrames(animationChild.id, frames);
-                  }}
-                  transitions={round === 5 ? animationChild.transitions : undefined}
-                  onTransitionsChange={
-                    round === 5
-                      ? (next) =>
+                {round === 5 && (animationChild.transitions ?? []).length > 0 && (
+                  <details className="mt-10">
+                    <summary className="cursor-pointer text-xs text-fg-muted hover:text-fg-soft">
+                      Saved transitions ({(animationChild.transitions ?? []).length})
+                    </summary>
+                    <div className="mt-4">
+                      <TransitionFolders
+                        groupNode={currentNode}
+                        transitions={animationChild.transitions ?? []}
+                        onChange={(next) =>
                           setNodeExtras(animationChild.id, { transitions: next })
-                      : undefined
-                  }
-                />
+                        }
+                      />
+                    </div>
+                  </details>
+                )}
               </div>
             )}
 
