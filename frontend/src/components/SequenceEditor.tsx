@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import ParolPreview from "./ParolPreview";
+import KeyframeWindow from "./KeyframeWindow";
 import TransitionTiming from "./TransitionTiming";
 import { ImportTransitionDialog, LabelTransitionDialog } from "./TransitionDialogs";
 import {
@@ -426,6 +427,11 @@ function SequenceEditor({
   // Select keyframe mode: tapping markers on the timeline picks them to copy.
   const [selectMode, setSelectMode] = useState(false);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  // The keyframe whose window (keyframe, in-betweens, next keyframe and the
+  // transition controls) is open. The timeline below stays mounted but hidden
+  // meanwhile, so the playhead, zoom and Undo history are all still there when
+  // the window is closed.
+  const [windowId, setWindowId] = useState<string | null>(null);
   const [keyClip, setKeyClip] = useState<KeyframeClip[] | null>(() =>
     getKeyframeClipboard(),
   );
@@ -736,7 +742,7 @@ function SequenceEditor({
     // While playing, turn the page: put the playhead near the left edge so
     // there is room ahead of it. Otherwise centre it.
     el.scrollLeft = isPlaying ? x - el.clientWidth * 0.15 : x - el.clientWidth / 2;
-  }, [time, duration, isPlaying]);
+  }, [time, duration, isPlaying, windowId]);
 
   if (!analysis) {
     return (
@@ -1181,6 +1187,50 @@ function SequenceEditor({
     setSelectedIds([]);
   };
 
+  // Tapping a keyframe on the timeline moves the playhead there and opens its
+  // window (and stops the song if it is playing). In review / playback
+  // (read-only) it only moves the playhead.
+  const openKeyframeWindow = (frame: Frame) => {
+    seek(frame.time);
+    if (readOnly) return;
+    setIsPlaying(false);
+    setPopover(null);
+    setWindowId(frame.id);
+  };
+
+  const closeKeyframeWindow = (id: string) => {
+    const frame = frames.find((f) => f.id === id);
+    if (frame) seek(frame.time);
+    setWindowId(null);
+  };
+
+  // Switch the picked keyframes' transitions to Hold (no in-betweens). The
+  // keyframes, their pins and any hand-made in-betweens stay saved, so picking
+  // Manual again on a pair brings those back. Ctrl+Z undoes it.
+  const removeInbetweens = () => {
+    const last = frames[frames.length - 1];
+    const targets = frames.filter(
+      (f) =>
+        selectedIds.includes(f.id) &&
+        f.id !== last?.id &&
+        (f.transition ?? "hold") !== "hold",
+    );
+    if (targets.length === 0) return;
+    const ok = window.confirm(
+      `Remove the in-betweens after ${targets.length} keyframe${targets.length === 1 ? "" : "s"}? The keyframes stay and each transition becomes Hold (no in-betweens). You can undo this with Ctrl+Z.`,
+    );
+    if (!ok) return;
+    const ids = new Set(targets.map((f) => f.id));
+    onFramesChange(
+      frames.map((f) => (ids.has(f.id) ? { ...f, transition: "hold" as const } : f)),
+    );
+    setKeyNote(
+      `Removed the in-betweens after ${targets.length} keyframe${targets.length === 1 ? "" : "s"}.`,
+    );
+    setSelectMode(false);
+    setSelectedIds([]);
+  };
+
   // The first copied keyframe goes at the playhead and the others keep the
   // same gaps. A keyframe that would land on (or too close to) one that is
   // already there, or past the end of the song, is skipped.
@@ -1194,7 +1244,7 @@ function SequenceEditor({
     const picked = sortByTime(frames.filter((f) => selectedIds.includes(f.id)));
     if (picked.length === 0 || !onSaveTransition) return;
     onSaveTransition(name, picked);
-    setKeyNote(`Saved “${name}” (${picked.length} keyframe${picked.length === 1 ? "" : "s"}) to the Gallery.`);
+    setKeyNote(`Saved “${name}” (${picked.length} keyframe${picked.length === 1 ? "" : "s"}) to your saved transitions.`);
     setLabelOpen(false);
     setSelectMode(false);
     setSelectedIds([]);
@@ -1402,9 +1452,28 @@ function SequenceEditor({
     );
   };
 
+  // The open keyframe's window, as long as that keyframe still exists (Undo
+  // can remove it).
+  const windowFrame = windowId
+    ? frames.find((f) => f.id === windowId && f.kind === "key")
+    : undefined;
+
   return (
-    <div className="flex flex-col gap-6">
-      {arrowKeys && <ArrowKeyJump onJump={jumpKeyframe} />}
+    <>
+    {windowFrame && (
+      <div className="relative w-full md:left-1/2 md:w-[min(64rem,calc(100vw-3rem))] md:-translate-x-1/2">
+        <KeyframeWindow
+          groupNode={groupNode}
+          animationNode={animationNode}
+          frameId={windowFrame.id}
+          onFramesChange={onFramesChange}
+          onSelect={setWindowId}
+          onBack={closeKeyframeWindow}
+        />
+      </div>
+    )}
+    <div className={`flex flex-col gap-6 ${windowFrame ? "hidden" : ""}`}>
+      {arrowKeys && !windowFrame && <ArrowKeyJump onJump={jumpKeyframe} />}
 
       {/* Hidden player, only used when the user loads the song file */}
       <audio ref={audioRef} src={audioUrl ?? undefined} preload="auto" />
@@ -1623,7 +1692,7 @@ function SequenceEditor({
                   setDrag(null);
                   if (!d || d.id !== frame.id) return;
                   if (d.moved) moveKeyframe(d.id, d.time);
-                  else seek(frame.time);
+                  else openKeyframeWindow(frame);
                 }}
                 onPointerCancel={() => {
                   dragRef.current = null;
@@ -1635,7 +1704,7 @@ function SequenceEditor({
                     toggleSelected(frame.id);
                     return;
                   }
-                  if (!canDrag) seek(frame.time);
+                  if (!canDrag) openKeyframeWindow(frame);
                 }}
                 className={`absolute inset-y-2 w-2 -translate-x-1/2 cursor-pointer rounded-full transition ${
                   canDrag ? "touch-none" : ""
@@ -1976,6 +2045,17 @@ function SequenceEditor({
             Copy keyframes ({selectedIds.length})
           </button>
         )}
+        {selectMode && !readOnly && (
+          <button
+            type="button"
+            onClick={removeInbetweens}
+            disabled={selectedIds.length === 0}
+            title="Switch the picked keyframes to Hold: no in-betweens after them, the keyframes stay"
+            className={miniPillClass}
+          >
+            Remove in-betweens ({selectedIds.length})
+          </button>
+        )}
         {selectMode && onSaveTransition && (
           <button
             type="button"
@@ -2103,7 +2183,7 @@ function SequenceEditor({
               <button
                 onClick={() => setImportOpen(true)}
                 disabled={isPlaying}
-                title="Add a saved transition from the Gallery at the playhead"
+                title="Add a saved transition at the playhead"
                 className={miniPillClass}
               >
                 Import keyframes
@@ -2481,6 +2561,7 @@ function SequenceEditor({
         />
       )}
     </div>
+    </>
   );
 }
 
