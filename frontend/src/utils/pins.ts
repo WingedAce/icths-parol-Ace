@@ -99,7 +99,7 @@ export function describePins(
 // More than this many LEDs on one pin shows a warning...
 export const LED_WARN_LIMIT = 16;
 // ...and more than this is not allowed at all.
-export const LED_MAX_PER_PIN = 20;
+export const LED_MAX_PER_PIN = 30;
 
 // The whole parol is meant to stay at or under this many LEDs. Going over
 // only shows a warning; the student can still keep going.
