@@ -2,7 +2,6 @@ import { useEffect, useState } from "react";
 
 import CodeGenerator from "./CodeGenerator";
 import ConfirmDialog from "./ConfirmDialog";
-import KeyframeGallery from "./KeyframeGallery";
 import PinRemapNotice from "./PinRemapNotice";
 import PinSetup from "./PinSetup";
 import SequenceEditor from "./SequenceEditor";
@@ -29,7 +28,7 @@ import type {
 } from "../types";
 
 type Round = 1 | 2 | 3;
-type SubTab = "zones" | "pins" | "preview" | "gallery" | "code";
+type SubTab = "zones" | "pins" | "preview" | "code";
 
 const ROUNDS: Round[] = [1, 2, 3];
 
@@ -37,7 +36,6 @@ const SUB_TABS: { id: SubTab; label: string }[] = [
   { id: "zones", label: "Zone Map" },
   { id: "pins", label: "Pins" },
   { id: "preview", label: "Preview" },
-  { id: "gallery", label: "Gallery" },
   { id: "code", label: "Code" },
 ];
 
@@ -129,7 +127,6 @@ function readDraft(saved: unknown): TrialDraft {
     sub:
       d.sub === "pins" ||
       d.sub === "preview" ||
-      d.sub === "gallery" ||
       d.sub === "code"
         ? d.sub
         : "zones",
@@ -721,11 +718,11 @@ function TrialWorkspace({
         />
       )}
 
-      {(sub === "preview" || sub === "gallery" || sub === "code") && (
-        <div className={`mx-auto ${sub === "gallery" ? "max-w-5xl" : "max-w-3xl"}`}>
+      {(sub === "preview" || sub === "code") && (
+        <div className="mx-auto max-w-3xl">
           <div className="mb-6 flex flex-wrap items-center gap-3">
             <span className="text-xs text-fg-muted">
-              {sub === "gallery" ? "Gallery" : sub === "code" ? "Code" : "Preview"}
+              {sub === "code" ? "Code" : "Preview"}
             </span>
             <div
               role="tablist"
@@ -775,14 +772,7 @@ function TrialWorkspace({
                 bpmChanges={trialSong.bpmChanges}
                 songName={trialSong.audioFileName ?? trialSong.name}
               />
-            ) : (
-              <KeyframeGallery
-                key={`${trialSong.id}-${version}`}
-                groupNode={trialGroup}
-                animationNode={trialSong}
-                onFramesChange={(frames) => editRound(previewRound, { frames })}
-              />
-            )
+            ) : null
           ) : (
             <p className="text-center text-sm text-fg-muted">
               Round {previewRound} has no song yet. Open Round {previewRound}{" "}
