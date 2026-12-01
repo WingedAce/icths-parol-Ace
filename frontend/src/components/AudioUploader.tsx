@@ -523,8 +523,7 @@ function AudioUploader({
             {framesPastEnd} keyframe{framesPastEnd === 1 ? "" : "s"} sit
             {framesPastEnd === 1 ? "s" : ""} after the end of this song (
             {formatDuration(duration)}). {framesPastEnd === 1 ? "It is" : "They are"} kept,
-            but the Preview can't reach {framesPastEnd === 1 ? "it" : "them"}. The Gallery tab
-            still lists {framesPastEnd === 1 ? "it" : "them"}.
+            but the Preview can't reach {framesPastEnd === 1 ? "it" : "them"}.
           </p>
         )}
 
