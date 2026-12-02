@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { memo, useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import ParolPreview from "./ParolPreview";
 import KeyframeWindow from "./KeyframeWindow";
@@ -211,6 +211,75 @@ function nearestIndex(beats: number[], t: number) {
 }
 
 // Plain drawn arrow, so it never turns into a color emoji.
+// The playhead moves this editor's state about 60 times a second while a song
+// plays. The dots below do not depend on it, so they are memoized: React skips
+// them on every frame of playback and only draws them again when the
+// keyframes, the beats or the zoom change. A long show has thousands of
+// in-between dots, and redrawing them 60 times a second was what made the
+// editor lag while playing.
+const InbetweenDots = memo(function InbetweenDots({
+  inbetweens,
+  span,
+}: {
+  inbetweens: Frame[];
+  span: number;
+}) {
+  return (
+    <>
+      {inbetweens.map((frame) => (
+        <div
+          key={frame.id}
+          className="pointer-events-none absolute top-1/2 h-1 w-1 -translate-x-1/2 -translate-y-1/2 rounded-full bg-fg-muted"
+          style={{ left: `${(frame.time / span) * 100}%` }}
+        />
+      ))}
+    </>
+  );
+});
+
+// Manual timing: the beats as a quiet guide. Click a dot to change the tempo
+// from that beat on. Only the primitives and the (stable) state setter are
+// used, so it never needs to be redrawn while the playhead moves.
+const BeatDots = memo(function BeatDots({
+  beats,
+  span,
+  locked,
+  openTempo,
+}: {
+  beats: number[];
+  span: number;
+  locked: boolean;
+  openTempo: (popover: { anchor: "bar"; beatTime: number }) => void;
+}) {
+  return (
+    <>
+      {beats.map((beat, i) => {
+        const before = i > 0 ? beat - beats[i - 1] : Infinity;
+        const after = i < beats.length - 1 ? beats[i + 1] - beat : Infinity;
+        const room = Math.min(before, after);
+        const width = Number.isFinite(room) ? (room / span) * 100 : 2;
+        return (
+          <button
+            key={`beat-${i}`}
+            type="button"
+            data-bpm-trigger=""
+            title={`Beat ${i + 1} · ${formatTime(beat)} — click to set the tempo from here`}
+            onClick={(event) => {
+              if (locked) return;
+              event.stopPropagation();
+              openTempo({ anchor: "bar", beatTime: beat });
+            }}
+            className="group absolute top-1/2 flex h-4 -translate-x-1/2 -translate-y-1/2 cursor-pointer items-center justify-center"
+            style={{ left: `${(beat / span) * 100}%`, width: `${width}%` }}
+          >
+            <span className="h-1 w-1 rounded-full bg-line-strong transition group-hover:scale-[2] group-hover:bg-fg-soft" />
+          </button>
+        );
+      })}
+    </>
+  );
+});
+
 function Chevron({ direction }: { direction: "left" | "right" }) {
   return (
     <svg
@@ -1619,40 +1688,16 @@ function SequenceEditor({
             ),
           )}
 
-          {/* Manual timing: the beats as a quiet guide. Click a dot to change
-              the tempo from that beat on. */}
-          {isManual &&
-            beats.map((beat, i) => {
-              const before = i > 0 ? beat - beats[i - 1] : Infinity;
-              const after = i < beats.length - 1 ? beats[i + 1] - beat : Infinity;
-              const room = Math.min(before, after);
-              const width = Number.isFinite(room) ? (room / span) * 100 : 2;
-              return (
-                <button
-                  key={`beat-${i}`}
-                  type="button"
-                  data-bpm-trigger=""
-                  title={`Beat ${i + 1} · ${formatTime(beat)} — click to set the tempo from here`}
-                  onClick={(event) => {
-                    if (isPlaying || readOnly) return;
-                    event.stopPropagation();
-                    setPopover({ anchor: "bar", beatTime: beat });
-                  }}
-                  className="group absolute top-1/2 flex h-4 -translate-x-1/2 -translate-y-1/2 cursor-pointer items-center justify-center"
-                  style={{ left: `${(beat / span) * 100}%`, width: `${width}%` }}
-                >
-                  <span className="h-1 w-1 rounded-full bg-line-strong transition group-hover:scale-[2] group-hover:bg-fg-soft" />
-                </button>
-              );
-            })}
-
-          {inbetweens.map((frame) => (
-            <div
-              key={frame.id}
-              className="pointer-events-none absolute top-1/2 h-1 w-1 -translate-x-1/2 -translate-y-1/2 rounded-full bg-fg-muted"
-              style={{ left: `${(frame.time / span) * 100}%` }}
+          {isManual && (
+            <BeatDots
+              beats={beats}
+              span={span}
+              locked={isPlaying || readOnly}
+              openTempo={setPopover}
             />
-          ))}
+          )}
+
+          <InbetweenDots inbetweens={inbetweens} span={span} />
 
           {frames.map((frame, index) => {
             // Manual timing: a keyframe can be dragged along the bar. It stays
