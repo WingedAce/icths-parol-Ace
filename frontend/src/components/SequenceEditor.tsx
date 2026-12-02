@@ -432,6 +432,9 @@ function SequenceEditor({
   // meanwhile, so the playhead, zoom and Undo history are all still there when
   // the window is closed.
   const [windowId, setWindowId] = useState<string | null>(null);
+  // "In-between mode" switch: off = tapping a keyframe only moves the
+  // playhead (and dragging works as usual); on = tapping also opens its window.
+  const [windowMode, setWindowMode] = useState(false);
   const [keyClip, setKeyClip] = useState<KeyframeClip[] | null>(() =>
     getKeyframeClipboard(),
   );
@@ -1187,12 +1190,13 @@ function SequenceEditor({
     setSelectedIds([]);
   };
 
-  // Tapping a keyframe on the timeline moves the playhead there and opens its
-  // window (and stops the song if it is playing). In review / playback
-  // (read-only) it only moves the playhead.
+  // Tapping a keyframe on the timeline moves the playhead there. With the
+  // "In-between mode" switch on it also opens its window (and stops the
+  // song if it is playing). In review / playback (read-only) it only moves
+  // the playhead.
   const openKeyframeWindow = (frame: Frame) => {
     seek(frame.time);
-    if (readOnly) return;
+    if (readOnly || !windowMode) return;
     setIsPlaying(false);
     setPopover(null);
     setWindowId(frame.id);
@@ -2022,6 +2026,28 @@ function SequenceEditor({
             )}
           </span>
         </button>
+        {!readOnly && (
+          <button
+            type="button"
+            onClick={() => setWindowMode((on) => !on)}
+            aria-pressed={windowMode}
+            title="When on, tapping a keyframe on the timeline opens its in-between window. When off, tapping only moves the playhead and dragging works as usual."
+            className="flex cursor-pointer items-center gap-2 text-xs text-fg-soft transition hover:text-fg"
+          >
+            In-between mode
+            <span
+              className={`flex h-4 w-4 items-center justify-center rounded border ${
+                windowMode ? "border-silver bg-silver" : "bg-line-strong"
+              }`}
+            >
+              {windowMode && (
+                <svg viewBox="0 0 24 24" className="h-3 w-3" fill="none" stroke="#000" strokeWidth="4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <path d="M5 12.5l4.5 4.5L19 7.5" />
+                </svg>
+              )}
+            </span>
+          </button>
+        )}
         <button
           type="button"
           onClick={toggleSelectAll}
