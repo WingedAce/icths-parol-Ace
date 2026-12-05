@@ -55,6 +55,7 @@ import type {
   AudioSection,
   BpmChange,
   Frame,
+  FrameBackup,
   ProjectNode,
   SavedTransition,
   TimingMode,
@@ -1448,6 +1449,27 @@ function SequenceEditor({
     }
   };
 
+  // Safety copies taken automatically whenever the keyframes were wiped
+  // (see setNodeFrames). Newest first. The Trial tab's copy has none.
+  const frameBackups = [...(animationNode.frameBackups ?? [])].reverse();
+
+  const restoreBackup = (backup: FrameBackup) => {
+    if (readOnly) return;
+    const when = new Date(backup.savedAt).toLocaleString();
+    const message =
+      frames.length > 0
+        ? `Replace the ${frames.length} keyframe${frames.length === 1 ? "" : "s"} you have now with the ${backup.frames.length} saved on ${when}? You can undo this.`
+        : `Bring back the ${backup.frames.length} keyframes (with their transitions) saved on ${when}?`;
+    if (!window.confirm(message)) return;
+    setIsPlaying(false);
+    seek(0);
+    onFramesChange(backup.frames);
+    onTimingChange({
+      timingMode: backup.timingMode,
+      bpmChanges: backup.bpmChanges,
+    });
+  };
+
   // Manual timing: drop a dragged keyframe at its new exact time.
   const moveKeyframe = (id: string, newTime: number) => {
     onFramesChange(
@@ -2532,6 +2554,27 @@ function SequenceEditor({
             </button>
           )}
         </div>
+
+        {!readOnly && frameBackups.length > 0 && (
+          <div className="mt-4">
+            <p className="text-xs text-fg-muted">
+              Saved automatically when keyframes were cleared:
+            </p>
+            <div className="mt-2 flex flex-wrap gap-2">
+              {frameBackups.map((backup) => (
+                <button
+                  key={backup.id}
+                  onClick={() => restoreBackup(backup)}
+                  className="cursor-pointer rounded-full px-4 py-1.5 text-xs text-fg-soft transition hover:text-fg bg-elevated hover:bg-line-strong"
+                  title="Bring these keyframes and their transitions back"
+                >
+                  Restore {backup.frames.length} keyframes ·{" "}
+                  {new Date(backup.savedAt).toLocaleString()}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
       </div>
       )}
 
