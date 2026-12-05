@@ -11,16 +11,18 @@ import {
   previewFrame,
   type ImportedFrame,
 } from "../utils/arduinoPreview.ts";
+import { framesFromShow } from "../utils/arduinoToFrames.ts";
 import { formatPin } from "../utils/pins";
-import type { ProjectNode } from "../types";
+import type { Frame, ProjectNode } from "../types";
 
-// Temporary preview of an exported Arduino sketch.
+// Preview of an exported Arduino sketch, with an optional, confirmed save.
 //
-// Isolation: everything here lives in this component's own React state. It
-// only READS the group node (to know the zones and pin mappings), it never
-// calls a ProjectContext setter, never touches Supabase / localStorage /
-// the audio store, and the file is read in the browser and never uploaded.
-// Leaving the page, pressing Exit, or choosing another file discards it.
+// Isolation: the imported show lives only in this component's React state. It
+// only READS the group node and the round. The ONE way anything is written is
+// the "Save as keyframes" button after an explicit confirmation, which calls
+// `onSaveFrames` (the editor's normal keyframe path, so Undo works). It never
+// touches Supabase / localStorage / the audio store itself, and the file is
+// read in the browser and never uploaded.
 
 const MAX_FILE_BYTES = 5 * 1024 * 1024;
 
@@ -37,6 +39,12 @@ const fmt = (ms: number) => {
 
 type ImportedArduinoPanelProps = {
   groupNode: ProjectNode;
+  // The round (song slot) this Preview tab edits. Used only to decide whether
+  // saving is allowed and to name it in the confirmation.
+  animationNode: ProjectNode;
+  readOnly?: boolean;
+  // Saves the keyframes to that round (editor path, with Undo).
+  onSaveFrames: (frames: Frame[]) => void;
   // Lets the Preview tab hide the normal preview while the import is shown.
   onActiveChange?: (active: boolean) => void;
 };
@@ -45,6 +53,9 @@ type Loaded = { fileName: string; show: ArduinoShow };
 
 function ImportedArduinoPanel({
   groupNode,
+  animationNode,
+  readOnly = false,
+  onSaveFrames,
   onActiveChange,
 }: ImportedArduinoPanelProps) {
   const [open, setOpen] = useState(false);
@@ -61,6 +72,8 @@ function ImportedArduinoPanel({
     tricolorColors: undefined,
   });
   const fileInput = useRef<HTMLInputElement>(null);
+  const [confirmSave, setConfirmSave] = useState(false);
+  const [savedCount, setSavedCount] = useState<number | null>(null);
 
   const show = loaded?.show ?? null;
   const plan = useMemo(
@@ -126,6 +139,8 @@ function ImportedArduinoPanel({
     setLoaded(null);
     setErrors([]);
     setFileWarnings([]);
+    setConfirmSave(false);
+    setSavedCount(null);
     if (file.size > MAX_FILE_BYTES) {
       setErrors(["That file is much larger than any IParol Synapse export."]);
       return;
@@ -162,8 +177,18 @@ function ImportedArduinoPanel({
     setTimeMs(0);
   }
 
+  function saveToRound() {
+    if (!show || !plan) return;
+    const { frames } = framesFromShow(groupNode, show, plan);
+    onSaveFrames(frames);
+    setSavedCount(frames.length);
+    setConfirmSave(false);
+    exit();
+  }
+
   function discard() {
     exit();
+    setConfirmSave(false);
     setLoaded(null);
     setErrors([]);
     setFileWarnings([]);
@@ -177,6 +202,35 @@ function ImportedArduinoPanel({
   }
 
   const canStart = !!plan && plan.problems.length === 0;
+
+  // ---- Save to the round: what would be written, and whether it may be ----
+  const roundLabel = `Round ${animationNode.round ?? 1}`;
+  const existing = animationNode.frames?.length ?? 0;
+  const analysis = animationNode.audioAnalysis;
+  const preparedSave = useMemo(
+    () => (show && plan && canStart ? framesFromShow(groupNode, show, plan) : null),
+    [show, plan, canStart, groupNode],
+  );
+  const saveBlock = readOnly
+    ? "This view is read-only."
+    : !canStart
+      ? "Fix the problems above first."
+      : existing > 0
+        ? `${roundLabel} already has ${existing} keyframe${existing === 1 ? "" : "s"}. To keep them safe, saving only works on an empty round: use Reset keyframes first (the editor makes an automatic backup), then save.`
+        : !analysis
+          ? `${roundLabel} has no song loaded yet, so there is no timeline. Upload the round's song first, then save.`
+          : null;
+  const saveWarnings: string[] = [];
+  if (show && analysis && show.durationMs / 1000 > analysis.duration + 0.05) {
+    saveWarnings.push(
+      `The imported show is ${(show.durationMs / 1000).toFixed(1)} s but this round's song is ${analysis.duration.toFixed(1)} s, so the last keyframes will sit past the end of the song.`,
+    );
+  }
+  if (preparedSave && preparedSave.brightnessLost > 0) {
+    saveWarnings.push(
+      `${preparedSave.brightnessLost} keyframe(s) dim a pin that this project does not mark as analog, so their brightness cannot be stored and they will be full brightness.`,
+    );
+  }
 
   return (
     <div className="flex flex-col gap-3">
@@ -196,6 +250,13 @@ function ImportedArduinoPanel({
           </span>
         )}
       </div>
+
+      {savedCount !== null && (
+        <p role="status" className="text-xs text-fg">
+          Saved {savedCount.toLocaleString()} keyframes to {roundLabel}. They
+          are on the timeline below. Use Undo to take them back.
+        </p>
+      )}
 
       {open && (
         <div className="flex flex-col gap-3 rounded-xl bg-surface p-4">
@@ -307,6 +368,71 @@ function ImportedArduinoPanel({
                 <button type="button" onClick={discard} className={pillClass}>
                   Discard import
                 </button>
+              </div>
+
+              <div className="flex flex-col gap-2 rounded-lg border border-line p-3">
+                <p className="font-semibold text-fg">Save to {roundLabel}</p>
+                <p className="text-fg-muted">
+                  Optional. This turns the imported lights into ordinary
+                  keyframes on {roundLabel}
+                  {preparedSave
+                    ? ` (${preparedSave.frames.length.toLocaleString()} "Hold" keyframes, one for each moment a light changes)`
+                    : ""}
+                  . They are the show as exported, not your original keyframes
+                  or transitions, and timing is set to Manual so every
+                  keyframe keeps its exact time. You can undo it with Undo.
+                </p>
+                {saveBlock ? (
+                  <p className="text-fg">{saveBlock}</p>
+                ) : (
+                  <>
+                    {saveWarnings.length > 0 && (
+                      <ul className="list-disc pl-4">
+                        {saveWarnings.map((w, i) => (
+                          <li key={i}>{w}</li>
+                        ))}
+                      </ul>
+                    )}
+                    {!confirmSave ? (
+                      <div>
+                        <button
+                          type="button"
+                          onClick={() => setConfirmSave(true)}
+                          className={pillClass}
+                        >
+                          Save as keyframes…
+                        </button>
+                      </div>
+                    ) : (
+                      <div
+                        role="alertdialog"
+                        className="flex flex-col gap-2 text-fg"
+                      >
+                        <p>
+                          Save {preparedSave?.frames.length.toLocaleString()}{" "}
+                          keyframes to {roundLabel}? It is empty now, so
+                          nothing is replaced.
+                        </p>
+                        <div className="flex gap-2">
+                          <button
+                            type="button"
+                            onClick={saveToRound}
+                            className={pillClass}
+                          >
+                            Yes, save to {roundLabel}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setConfirmSave(false)}
+                            className={pillClass}
+                          >
+                            Cancel
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </>
+                )}
               </div>
             </div>
           )}
