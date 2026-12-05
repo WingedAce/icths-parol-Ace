@@ -1,6 +1,7 @@
 import { memo, useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import ParolPreview from "./ParolPreview";
+import ImportedArduinoPanel from "./ImportedArduinoPanel";
 import KeyframeWindow from "./KeyframeWindow";
 import TransitionTiming from "./TransitionTiming";
 import { ImportTransitionDialog, LabelTransitionDialog } from "./TransitionDialogs";
@@ -436,6 +437,9 @@ function SequenceEditor({
   // The playhead, in seconds. This is the source of truth for "where are we".
   const [time, setTime] = useState(0);
   const [isPlaying, setIsPlaying] = useState(false);
+  // True while a temporary imported Arduino preview is on screen (it replaces
+  // the normal preview visually; nothing about the project changes).
+  const [importedActive, setImportedActive] = useState(false);
   // Loop button: when on, the light show and the song start over from the
   // beginning each time they reach the end, until Pause is pressed. The ref
   // lets the playback loop see a change made while it is already running.
@@ -1591,12 +1595,20 @@ function SequenceEditor({
       </div>
 
       {/* The parol, lit the way it would be at the playhead */}
-      <ParolPreview
-        node={groupNode}
-        litPins={litNow}
-        levels={levelsNow}
-        tricolorColors={colorsNow}
-        allowPinLabels
+      <div className={importedActive ? "hidden" : ""}>
+        <ParolPreview
+          node={groupNode}
+          litPins={litNow}
+          levels={levelsNow}
+          tricolorColors={colorsNow}
+          allowPinLabels
+        />
+      </div>
+
+      {/* Temporary preview of an exported Arduino sketch (read-only) */}
+      <ImportedArduinoPanel
+        groupNode={groupNode}
+        onActiveChange={setImportedActive}
       />
 
       {/* Timeline strip: section lines, keyframe markers, playhead */}
