@@ -64,6 +64,19 @@ export type ProjectNode = {
   // On a group's Timed mode slot (round 6): the (up to three) attempts the
   // group chose to keep in the logbook.
   logbook?: LogbookEntry[];
+  // On a round's song slot: automatic copies of the keyframes (with their
+  // transitions) taken the moment they were about to be wiped, newest last.
+  // Only the last few are kept. See setNodeFrames and "Restore keyframes".
+  frameBackups?: FrameBackup[];
+};
+
+// A safety copy of a song's keyframes, taken just before they were emptied.
+export type FrameBackup = {
+  id: string;
+  savedAt: number;
+  frames: Frame[];
+  timingMode?: TimingMode;
+  bpmChanges?: BpmChange[];
 };
 
 // One Timed mode attempt kept in the logbook: a full copy of the song's
