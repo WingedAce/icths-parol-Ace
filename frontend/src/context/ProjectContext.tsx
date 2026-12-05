@@ -37,6 +37,7 @@ import { localGet, localSet } from "../lib/localDraft";
 import type {
   AudioAnalysis,
   BpmChange,
+  FrameBackup,
   Frame,
   NodeType,
   PinMapping,
@@ -1387,14 +1388,46 @@ export function ProjectProvider({ children }: { children: ReactNode }) {
     });
   }
 
+  // How many safety copies of wiped keyframes each round's song slot keeps.
+  const MAX_FRAME_BACKUPS = 3;
+
   function setNodeFrames(id: string, frames: Frame[]) {
     setNodesByParent((previous) => {
       const next = { ...previous };
 
       for (const parentId of Object.keys(next)) {
-        next[parentId] = next[parentId].map((node) =>
-          node.id === id ? { ...node, frames } : node,
-        );
+        next[parentId] = next[parentId].map((node) => {
+          if (node.id !== id) return node;
+
+          // Whatever wipes the keyframes (Reset keyframes, changing the
+          // song, removing it...) transitions live on the keyframes and would
+          // go with them. So in Rounds 1-3, copy them aside first. The copy
+          // is part of the node, so it syncs and survives on every device.
+          const before = node.frames ?? [];
+          const isRound123 =
+            node.type === "animation" && (node.round ?? 1) <= 3;
+          if (!isRound123 || before.length === 0 || frames.length > 0) {
+            return { ...node, frames };
+          }
+
+          const backups = node.frameBackups ?? [];
+          const last = backups[backups.length - 1];
+          if (last && stable(last.frames) === stable(before)) {
+            return { ...node, frames };
+          }
+          const backup: FrameBackup = {
+            id: crypto.randomUUID(),
+            savedAt: Date.now(),
+            frames: before,
+            timingMode: node.timingMode,
+            bpmChanges: node.bpmChanges,
+          };
+          return {
+            ...node,
+            frames,
+            frameBackups: [...backups, backup].slice(-MAX_FRAME_BACKUPS),
+          };
+        });
       }
 
       return next;
