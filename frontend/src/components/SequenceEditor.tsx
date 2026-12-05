@@ -1608,6 +1608,13 @@ function SequenceEditor({
       {/* Temporary preview of an exported Arduino sketch (read-only) */}
       <ImportedArduinoPanel
         groupNode={groupNode}
+        animationNode={animationNode}
+        readOnly={readOnly}
+        onSaveFrames={(frames) => {
+          // One Undo step: the keyframes plus Manual timing (exact times).
+          onFramesChange(sortByTime(frames));
+          onTimingChange({ timingMode: "manual" });
+        }}
         onActiveChange={setImportedActive}
       />
 
