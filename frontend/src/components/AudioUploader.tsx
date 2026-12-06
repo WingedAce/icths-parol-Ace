@@ -13,6 +13,7 @@ import {
 } from "../utils/audioTempo";
 import { baseDuration, outroRoom } from "../utils/outro";
 import { rollSong as pickSong } from "../utils/practiceSongs";
+import { ROUND_3_PRESET } from "../utils/presetSongs";
 
 const AUDIO_API_URL =
   import.meta.env.VITE_AUDIO_API_URL ?? "http://localhost:8000/analyze-audio";
@@ -96,6 +97,9 @@ type AudioUploaderProps = {
   // Practice only: shows a "Roll a random song" button that picks one of the
   // fixed Practice songs (already analyzed, nothing to upload).
   rollSongs?: boolean;
+  // Round 3: shows a button that loads the bundled preset song (see
+  // utils/presetSongs.ts) instead of uploading one.
+  presetSong?: boolean;
 };
 
 const OUTRO_SECONDS = 3;
@@ -120,6 +124,7 @@ function AudioUploader({
   keepStoredAudio = false,
   maxClipSeconds = MAX_CLIP_SECONDS,
   rollSongs = false,
+  presetSong = false,
 }: AudioUploaderProps) {
   const [isDragging, setIsDragging] = useState(false);
   const [isUploading, setIsUploading] = useState(false);
@@ -152,7 +157,9 @@ function AudioUploader({
   // Set when the Change Song dialog was opened by Roll instead of by the
   // "upload a different song" button.
   const rollAfterChoice = useRef(false);
+  const presetAfterChoice = useRef(false);
   const [isRolling, setIsRolling] = useState(false);
+  const [isLoadingPreset, setIsLoadingPreset] = useState(false);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const previewRef = useRef<HTMLAudioElement>(null);
@@ -274,6 +281,41 @@ function AudioUploader({
       );
     } finally {
       setIsRolling(false);
+    }
+  }
+
+  // Preset: load the bundled song with its saved analysis (0:03 to 2:03 of
+  // the file), the same way an upload would end up.
+  async function loadPreset() {
+    setError(null);
+    setIsLoadingPreset(true);
+    try {
+      const base = `${import.meta.env.BASE_URL}presets/${ROUND_3_PRESET.id}`;
+      const [audioRes, dataRes] = await Promise.all([
+        fetch(`${base}.mp3`),
+        fetch(`${base}.json`),
+      ]);
+      if (!audioRes.ok || !dataRes.ok) {
+        throw new Error("Couldn't load that song. Please try again.");
+      }
+      const blob = await audioRes.blob();
+      const data: { analysis: AudioAnalysisResponse } = await dataRes.json();
+
+      await saveAudio(node.id, blob).catch(() => {});
+
+      const analysis = toAudioAnalysis(data.analysis);
+      onFreshAnalysis(analysis);
+      onAnalyzed(ROUND_3_PRESET.title, analysis, resetOnUpload.current);
+      resetOnUpload.current = false;
+      setReplacing(false);
+      setManualBpmInput("");
+      setSectionBpmInputs({});
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : "Couldn't load that song right now.",
+      );
+    } finally {
+      setIsLoadingPreset(false);
     }
   }
 
@@ -616,6 +658,26 @@ function AudioUploader({
           </button>
         )}
 
+        {presetSong && (
+          <button
+            onClick={() => {
+              if (frameCount > 0) {
+                presetAfterChoice.current = true;
+                setAskChange(true);
+                return;
+              }
+              resetOnUpload.current = false;
+              void loadPreset();
+            }}
+            disabled={isLoadingPreset}
+            className="mt-3 w-full cursor-pointer rounded-full bg-elevated px-4 py-2 text-xs text-fg-soft transition hover:bg-line-strong hover:text-fg disabled:cursor-wait disabled:opacity-50"
+          >
+            {isLoadingPreset
+              ? "Loading…"
+              : `Use ${ROUND_3_PRESET.label} instead`}
+          </button>
+        )}
+
         <button
           onClick={() => {
             // With keyframes saved, ask first and keep the current song until
@@ -645,6 +707,11 @@ function AudioUploader({
               resetOnUpload.current = false;
               setAskChange(false);
               setError(null);
+              if (presetAfterChoice.current) {
+                presetAfterChoice.current = false;
+                void loadPreset();
+                return;
+              }
               if (rollAfterChoice.current) {
                 rollAfterChoice.current = false;
                 void rollSong();
@@ -656,6 +723,11 @@ function AudioUploader({
               resetOnUpload.current = true;
               setAskChange(false);
               setError(null);
+              if (presetAfterChoice.current) {
+                presetAfterChoice.current = false;
+                void loadPreset();
+                return;
+              }
               if (rollAfterChoice.current) {
                 rollAfterChoice.current = false;
                 void rollSong();
@@ -664,6 +736,7 @@ function AudioUploader({
               setReplacing(true);
             }}
             onCancel={() => {
+              presetAfterChoice.current = false;
               rollAfterChoice.current = false;
               setAskChange(false);
             }}
@@ -784,11 +857,13 @@ function AudioUploader({
           : "bg-elevated"
       }`}
     >
-      {isUploading || isRolling ? (
+      {isUploading || isRolling || isLoadingPreset ? (
         <p className="text-fg-soft">
           {isRolling
             ? "Rolling a song…"
-            : "Analyzing audio — this can take a moment…"}
+            : isLoadingPreset
+              ? "Loading the song…"
+              : "Analyzing audio — this can take a moment…"}
         </p>
       ) : (
         <>
@@ -805,6 +880,15 @@ function AudioUploader({
           <p className="mt-2 text-xs text-fg-muted">
             MP3 only — analyzed for BPM, sections, and energy
           </p>
+
+          {presetSong && (
+            <button
+              onClick={() => void loadPreset()}
+              className="mt-6 cursor-pointer rounded-full bg-line-strong px-5 py-2 text-xs text-fg-soft transition hover:bg-line-hover hover:text-fg"
+            >
+              Or use {ROUND_3_PRESET.label}
+            </button>
+          )}
 
           {rollSongs && (
             <button
