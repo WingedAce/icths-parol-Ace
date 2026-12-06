@@ -121,6 +121,8 @@ export type AudioAnalysis = {
   clipStart?: number;
   // Seconds added to the END of the timeline after analysis (an outro such as
   // a closing bell). Already included in `duration`; see utils/outro.ts.
+  // Seconds added to the END of the timeline after analysis (an outro such as
+  // a closing bell). Already included in `duration`; see utils/outro.ts.
   outroSeconds?: number;
   bpm: number;
   beatTimes: number[];
