@@ -165,16 +165,16 @@ export default function IntroPanel({ intro, onChange }: IntroPanelProps) {
             No sound yet. The intro will play silently.
           </p>
         )}
-        <div className="mt-3 flex flex-wrap items-center gap-3">
+        <div className="mt-3 flex flex-col gap-2">
           <label
-            className={`inline-block rounded-full bg-surface px-4 py-1.5 text-xs text-fg-soft transition hover:bg-line-strong hover:text-fg ${
+            className={`block w-full rounded-full bg-surface px-4 py-2 text-center text-xs text-fg-soft transition hover:bg-line-strong hover:text-fg ${
               busy ? "pointer-events-none opacity-60" : "cursor-pointer"
             }`}
           >
             {busy
               ? "Saving…"
               : intro?.audioFileName
-                ? "Upload a different sound"
+                ? "Replace with a different sound"
                 : "Upload intro sound"}
             <input
               type="file"
@@ -191,7 +191,7 @@ export default function IntroPanel({ intro, onChange }: IntroPanelProps) {
             <button
               type="button"
               onClick={removeSound}
-              className="cursor-pointer text-xs text-fg-muted underline hover:text-fg"
+              className="w-full cursor-pointer rounded-full bg-surface px-4 py-2 text-xs text-fg-muted transition hover:bg-line-strong hover:text-fg"
             >
               Remove sound
             </button>
