@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 
-import type { AudioAnalysis, ProjectNode } from "../types";
+import type { AudioAnalysis, IntroSettings, ProjectNode } from "../types";
 import SongChangeDialog from "./SongChangeDialog";
+import IntroPanel from "./IntroPanel";
 import { deleteAudio, saveAudio } from "../lib/audioStore";
 import {
   scaleAllTempo,
@@ -59,6 +60,9 @@ type AudioUploaderProps = {
   // Round 3 only: lets the student add a few seconds of the song's real ending
   // (e.g. the bell) to the timeline without re-uploading. 0 removes it.
   onSetOutro?: (seconds: number) => void;
+  // Round 3 only: shows the Intro section at the bottom (its own length up to
+  // 25 seconds and its own sound). undefined removes the intro.
+  onIntroChange?: (intro: IntroSettings | undefined) => void;
   // A new song was uploaded and analyzed. resetKeyframes is true ONLY when the
   // student explicitly chose "Reset keyframes" in the Change Song dialog;
   // otherwise the round's keyframes must be left exactly as they are.
@@ -105,6 +109,7 @@ function formatDuration(seconds: number) {
 function AudioUploader({
   node,
   onSetOutro,
+  onIntroChange,
   onAnalyzed,
   onFreshAnalysis,
   onTempoChange,
@@ -628,6 +633,10 @@ function AudioUploader({
         >
           Remove & upload a different song
         </button>
+
+        {onIntroChange && (
+          <IntroPanel intro={node.intro} onChange={onIntroChange} />
+        )}
 
         {askChange && (
           <SongChangeDialog
