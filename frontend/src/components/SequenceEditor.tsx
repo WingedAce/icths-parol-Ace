@@ -25,6 +25,7 @@ import {
   sortChanges,
 } from "../utils/bpmChanges";
 import { audioKeyOf, loadAudio, saveAudio } from "../lib/audioStore";
+import { introSecondsOf } from "../utils/intro";
 import { stable } from "../lib/cloudSync";
 import { localGet, localSet } from "../lib/localDraft";
 import { exportVideo, isVideoExportSupported } from "../utils/videoExport";
@@ -451,6 +452,29 @@ function SequenceEditor({
 
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const clockRef = useRef({ startMs: 0, startTime: 0 });
+
+  // The intro (Song tab, round 3). It is a separate piece in front of the
+  // song: its own length, its own sound and its own clock. The song's time,
+  // beats and keyframes are not shifted by it. introPos is where the playhead
+  // is inside the intro (null = the playhead is on the main timeline).
+  const introSecs = introSecondsOf(animationNode.intro);
+  const introKey = animationNode.intro?.audioKey;
+  const [introLoaded, setIntroLoaded] = useState<{
+    key: string;
+    url: string;
+  } | null>(null);
+  const introUrl =
+    introKey && introLoaded?.key === introKey ? introLoaded.url : null;
+  const introAudioRef = useRef<HTMLAudioElement | null>(null);
+  const [introPos, setIntroPos] = useState<number | null>(
+    introSecs > 0 ? 0 : null,
+  );
+  const introRef = useRef<number | null>(introSecs > 0 ? 0 : null);
+  const introClockRef = useRef({ startMs: 0, startPos: 0 });
+  const setIntro = (pos: number | null) => {
+    introRef.current = pos;
+    setIntroPos(pos);
+  };
   // Preview speed. The ref lets the running playback loop see a change.
   const [speed, setSpeed] = useState(1);
   const speedRef = useRef(1);
@@ -725,6 +749,24 @@ function SequenceEditor({
     };
   }, [songKey, audioSourceId]);
 
+  // The intro's own sound file.
+  useEffect(() => {
+    if (!introKey) return;
+    let cancelled = false;
+    let url: string | null = null;
+    loadAudio(introKey)
+      .then((blob) => {
+        if (cancelled || !blob) return;
+        url = URL.createObjectURL(blob);
+        setIntroLoaded({ key: introKey, url });
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+      if (url) URL.revokeObjectURL(url);
+    };
+  }, [introKey]);
+
   // The BPM box closes on Esc or a click anywhere else.
   useEffect(() => {
     if (!popover) return;
@@ -751,21 +793,58 @@ function SequenceEditor({
 
   // Playback loop: moves the playhead forward in real time. If an audio
   // file is loaded, the audio is the clock so lights and sound stay locked.
+  // An intro (if the playhead is in it) runs first on its own clock, then the
+  // song starts from 0.
   useEffect(() => {
     if (!isPlaying) return;
 
     const audio = audioUrl ? audioRef.current : null;
-    if (audio) {
-      audio.currentTime = clipStart + clockRef.current.startTime;
-      // Slow without changing the pitch. The audio clock is in song seconds,
-      // so the playhead and the keyframe times stay correct at any speed.
-      audio.preservesPitch = true;
-      audio.playbackRate = speedRef.current;
-      audio.play().catch(() => setIsPlaying(false));
-    }
+    const introAudio = introUrl ? introAudioRef.current : null;
+
+    const startMain = (from: number) => {
+      clockRef.current = { startMs: performance.now(), startTime: from };
+      if (audio) {
+        audio.currentTime = clipStart + from;
+        // Slow without changing the pitch. The audio clock is in song seconds,
+        // so the playhead and the keyframe times stay correct at any speed.
+        audio.preservesPitch = true;
+        audio.playbackRate = speedRef.current;
+        audio.play().catch(() => setIsPlaying(false));
+      }
+    };
+    const startIntro = (from: number) => {
+      introClockRef.current = { startMs: performance.now(), startPos: from };
+      if (audio) audio.pause();
+      if (introAudio && from < introSecs) {
+        introAudio.currentTime = from;
+        introAudio.preservesPitch = true;
+        introAudio.playbackRate = speedRef.current;
+        introAudio.play().catch(() => {});
+      }
+    };
+
+    if (introRef.current !== null) startIntro(introRef.current);
+    else startMain(clockRef.current.startTime);
 
     let frameId = 0;
     const tick = () => {
+      if (introRef.current !== null) {
+        const { startMs, startPos } = introClockRef.current;
+        const pos =
+          startPos + ((performance.now() - startMs) / 1000) * speedRef.current;
+        if (pos >= introSecs) {
+          // The intro is over (its sound is cut off here if it was longer).
+          if (introAudio) introAudio.pause();
+          setIntro(null);
+          setTime(0);
+          startMain(0);
+        } else {
+          setIntroPos(pos);
+        }
+        frameId = requestAnimationFrame(tick);
+        return;
+      }
+
       const now = audio
         ? audio.currentTime - clipStart
         : clockRef.current.startTime +
@@ -774,10 +853,16 @@ function SequenceEditor({
 
       if (now >= duration) {
         if (loopRef.current && duration > 0) {
-          // Back to the start: the song and the lights restart together.
-          clockRef.current = { startMs: performance.now(), startTime: 0 };
-          if (audio) audio.currentTime = clipStart;
+          // Back to the start (the intro first, if there is one): the song
+          // and the lights restart together.
           setTime(0);
+          if (introSecs > 0) {
+            setIntro(0);
+            startIntro(0);
+          } else {
+            clockRef.current = { startMs: performance.now(), startTime: 0 };
+            if (audio) audio.currentTime = clipStart;
+          }
           frameId = requestAnimationFrame(tick);
           return;
         }
@@ -793,8 +878,9 @@ function SequenceEditor({
     return () => {
       cancelAnimationFrame(frameId);
       if (audio) audio.pause();
+      if (introAudio) introAudio.pause();
     };
-  }, [isPlaying, audioUrl, duration, clipStart]);
+  }, [isPlaying, audioUrl, introUrl, introSecs, duration, clipStart]);
 
   // After zooming, keep the same part of the song in the same place on screen.
   useLayoutEffect(() => {
@@ -916,9 +1002,11 @@ function SequenceEditor({
   const keyframeHere = frames.find(
     (f) => Math.abs(f.time - time) < SAME_MOMENT,
   );
-  const litNow = litPinsAt(time);
-  const levelsNow = levelsAt(time);
-  const colorsNow = colorsAt(time);
+  // During the intro the lights are off: the intro has no keyframes.
+  const inIntro = introPos !== null;
+  const litNow = inIntro ? [] : litPinsAt(time);
+  const levelsNow = inIntro ? undefined : levelsAt(time);
+  const colorsNow = inIntro ? undefined : colorsAt(time);
 
   const inbetweenHere = keyframeHere
     ? undefined
@@ -960,10 +1048,37 @@ function SequenceEditor({
   // ---- Moving the playhead ----
   const seek = (t: number) => {
     const clamped = Math.min(duration, Math.max(0, t));
+    if (introRef.current !== null) {
+      // Leaving the intro for the main timeline. If it was playing, the song
+      // takes over where the intro sound stops.
+      setIntro(null);
+      if (introAudioRef.current) introAudioRef.current.pause();
+      if (isPlaying && audioRef.current && audioUrl) {
+        audioRef.current.playbackRate = speedRef.current;
+        audioRef.current.play().catch(() => {});
+      }
+    }
     setTime(clamped);
     clockRef.current = { startMs: performance.now(), startTime: clamped };
     if (audioRef.current && audioUrl)
       audioRef.current.currentTime = clipStart + clamped;
+  };
+
+  // Moves the playhead inside the intro (click on the intro part of the bar).
+  const seekIntro = (t: number) => {
+    const clamped = Math.min(introSecs, Math.max(0, t));
+    if (introRef.current === null && audioRef.current) audioRef.current.pause();
+    setIntro(clamped);
+    setTime(0);
+    clockRef.current = { startMs: performance.now(), startTime: 0 };
+    introClockRef.current = { startMs: performance.now(), startPos: clamped };
+    if (introAudioRef.current && introUrl) {
+      introAudioRef.current.currentTime = clamped;
+      if (isPlaying && clamped < introSecs) {
+        introAudioRef.current.playbackRate = speedRef.current;
+        introAudioRef.current.play().catch(() => {});
+      }
+    }
   };
 
   // Manual timing: fine playhead movement.
@@ -994,7 +1109,12 @@ function SequenceEditor({
     speedRef.current = next;
     setSpeed(next);
     clockRef.current = { startMs: performance.now(), startTime: time };
+    introClockRef.current = {
+      startMs: performance.now(),
+      startPos: introRef.current ?? 0,
+    };
     if (audioRef.current) audioRef.current.playbackRate = next;
+    if (introAudioRef.current) introAudioRef.current.playbackRate = next;
   };
 
   // Zoom in or out around the playhead (or around the middle of the view if the
@@ -1047,7 +1167,15 @@ function SequenceEditor({
       setIsPlaying(false);
       return;
     }
-    seek(time >= duration - 0.05 ? 0 : time);
+    // Paused inside the intro: carry on from there.
+    if (introRef.current !== null) {
+      setIsPlaying(true);
+      return;
+    }
+    const atEnd = time >= duration - 0.05;
+    seek(atEnd ? 0 : time);
+    // From the very end, start over from the intro (if there is one).
+    if (atEnd && introSecs > 0) setIntro(0);
     setIsPlaying(true);
   };
 
@@ -1577,6 +1705,7 @@ function SequenceEditor({
 
       {/* Hidden player, only used when the user loads the song file */}
       <audio ref={audioRef} src={audioUrl ?? undefined} preload="auto" />
+      <audio ref={introAudioRef} src={introUrl ?? undefined} preload="auto" />
 
       {/* Readout */}
       {/* On a phone the time and the status line are stacked and the status
@@ -1584,14 +1713,24 @@ function SequenceEditor({
           preview below does not jump. */}
       <div className="flex flex-col gap-1 sm:flex-row sm:flex-wrap sm:items-baseline sm:justify-between sm:gap-2">
         <p className="font-semibold tracking-tight text-3xl tabular-nums text-fg">
-          {isManual ? formatTimeFine(time) : formatTime(time)}
+          {inIntro
+            ? `Intro ${introPos.toFixed(1)}s`
+            : isManual
+              ? formatTimeFine(time)
+              : formatTime(time)}
         </p>
         <p className="min-h-4 whitespace-nowrap text-xs tabular-nums text-fg-muted sm:whitespace-normal">
-          Beat {beatIndex + 1} of {beats.length}
-          {sectionIndex >= 0 && ` · Section ${sectionIndex + 1}`}
-          {segments
-            ? ` · ${fmtBpm(bpmAt(time))} BPM`
-            : showBpm && section && ` · ${Math.round(section.bpm)} BPM`}
+          {inIntro ? (
+            `Intro of ${introSecs}s, then the song starts`
+          ) : (
+            <>
+              Beat {beatIndex + 1} of {beats.length}
+              {sectionIndex >= 0 && ` · Section ${sectionIndex + 1}`}
+              {segments
+                ? ` · ${fmtBpm(bpmAt(time))} BPM`
+                : showBpm && section && ` · ${Math.round(section.bpm)} BPM`}
+            </>
+          )}
         </p>
       </div>
 
@@ -1689,7 +1828,40 @@ function SequenceEditor({
             )}
           </div>
         </div>
-        <div className="relative">
+        {/* The intro (if any) is its own block, joined to the start of the
+            main bar so the two read as one strip. Zoom only affects the main
+            bar. */}
+        <div className="flex items-stretch">
+        {introSecs > 0 && (
+          <div
+            className="relative h-12 cursor-pointer overflow-hidden rounded-l-xl border-r border-line-strong bg-elevated"
+            style={{ flex: `${introSecs * 1000} 0 0`, minWidth: "2.75rem" }}
+            title={`Intro · ${introSecs}s${
+              animationNode.intro?.audioFileName
+                ? ` · ${animationNode.intro.audioFileName}`
+                : " · no sound"
+            }`}
+            onClick={(event) => {
+              const rect = event.currentTarget.getBoundingClientRect();
+              if (rect.width === 0) return;
+              seekIntro(((event.clientX - rect.left) / rect.width) * introSecs);
+            }}
+          >
+            <span className="pointer-events-none absolute left-1.5 top-1 text-[9px] uppercase tracking-wide text-fg-muted">
+              Intro
+            </span>
+            {introPos !== null && (
+              <div
+                className="pointer-events-none absolute inset-y-0 w-0.5 bg-fg"
+                style={{ left: `${(introPos / introSecs) * 100}%` }}
+              />
+            )}
+          </div>
+        )}
+        <div
+          className="relative min-w-0"
+          style={{ flex: introSecs > 0 ? `${duration * 1000} 1 0` : "1 1 0" }}
+        >
         {/* The frame scrolls sideways when zoomed in. Its own scrollbar is
             hidden; the slider under it does the same job. */}
         <div
@@ -1699,7 +1871,9 @@ function SequenceEditor({
             const room = el.scrollWidth - el.clientWidth;
             setViewRatio(room > 0 ? el.scrollLeft / room : 0);
           }}
-          className="overflow-x-auto overflow-y-hidden rounded-xl bg-surface [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+          className={`overflow-x-auto overflow-y-hidden bg-surface [scrollbar-width:none] [&::-webkit-scrollbar]:hidden ${
+            introSecs > 0 ? "rounded-r-xl" : "rounded-xl"
+          }`}
         >
         <div
           ref={barRef}
@@ -1839,13 +2013,16 @@ function SequenceEditor({
             </button>
           ))}
 
-          <div
-            className="pointer-events-none absolute inset-y-0 w-0.5 bg-fg"
-            style={{ left: `${(time / span) * 100}%` }}
-          />
+          {!inIntro && (
+            <div
+              className="pointer-events-none absolute inset-y-0 w-0.5 bg-fg"
+              style={{ left: `${(time / span) * 100}%` }}
+            />
+          )}
         </div>
         </div>
         {renderPopover("bar")}
+        </div>
         </div>
 
         {/* Zoomed in: a second slider to move along the song */}
