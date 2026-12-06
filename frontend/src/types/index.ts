@@ -24,6 +24,18 @@ export type RoundLayout = {
   imageKey?: string;
 };
 
+// An intro in front of a round's song. It is its own piece: it has its own
+// length (0 to 25 seconds) and its own sound file, and it never moves the
+// song's beats or keyframes. The Preview plays it first and draws it attached
+// to the start of the main timeline. See utils/intro.ts.
+export type IntroSettings = {
+  seconds: number;
+  // Display name of the uploaded sound (sfx, voice-over ...).
+  audioFileName?: string;
+  // Where the sound file lives in the audio store.
+  audioKey?: string;
+};
+
 export type ProjectNode = {
   id: string;
   name: string;
@@ -57,6 +69,8 @@ export type ProjectNode = {
   // student undo back to it even after several corrections.
   audioAnalysisOriginal?: AudioAnalysis;
   frames?: Frame[];
+  // On a round's song slot: the optional intro (see IntroSettings).
+  intro?: IntroSettings;
   // How keyframes are placed on this song's Preview timeline. Missing means
   // "beat" (the original behavior), so old projects still load.
   timingMode?: TimingMode;
