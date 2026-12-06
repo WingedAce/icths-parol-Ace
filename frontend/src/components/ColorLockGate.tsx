@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 
 import {
   checkColorLock,
+  checkColorLockForExchange,
   createColorLock,
   getColorLockStatus,
   type ColorLockStatus,
@@ -40,6 +41,8 @@ type Props = {
   label: string;
   onSuccess: () => void;
   onCancel: () => void;
+  /** "exchange" = the proof a Round Exchange needs. Default: opening the group. */
+  purpose?: "open" | "exchange";
 };
 
 export default function ColorLockGate({
@@ -47,6 +50,7 @@ export default function ColorLockGate({
   label,
   onSuccess,
   onCancel,
+  purpose = "open",
 }: Props) {
   // The group's lock lives on the server, so we first ask it whether this
   // group already has a combo (and whether it is locked out).
@@ -120,7 +124,10 @@ export default function ColorLockGate({
         return;
       }
 
-      const result = await checkColorLock(groupId, combo);
+      const result =
+        purpose === "exchange"
+          ? await checkColorLockForExchange(groupId, combo)
+          : await checkColorLock(groupId, combo);
 
       if (result.ok) {
         grantSessionPass(groupId);

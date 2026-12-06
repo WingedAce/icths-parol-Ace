@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 
 import type { AudioAnalysis, ProjectNode } from "../types";
 import SongChangeDialog from "./SongChangeDialog";
-import { deleteAudio, saveAudio } from "../lib/audioStore";
+import { audioKeyOf, deleteAudio, saveAudio } from "../lib/audioStore";
 import {
   scaleAllTempo,
   scaleSectionTempo,
@@ -208,7 +208,7 @@ function AudioUploader({
       // We store the ORIGINAL file (not a trimmed copy) — the node's
       // audioAnalysis.clipStart/duration tell any playback UI which
       // window of it to actually use.
-      await saveAudio(node.id, file).catch(() => {});
+      await saveAudio(audioKeyOf(node), file).catch(() => {});
 
       const analysis = toAudioAnalysis(raw);
       onFreshAnalysis(analysis);
@@ -247,7 +247,7 @@ function AudioUploader({
       const blob = await audioRes.blob();
       const data: { analysis: AudioAnalysisResponse } = await dataRes.json();
 
-      await saveAudio(node.id, blob).catch(() => {});
+      await saveAudio(audioKeyOf(node), blob).catch(() => {});
 
       const analysis = toAudioAnalysis(data.analysis);
       onFreshAnalysis(analysis);
@@ -572,7 +572,7 @@ function AudioUploader({
               setAskChange(true);
               return;
             }
-            if (!keepStoredAudio) deleteAudio(node.id).catch(() => {});
+            if (!keepStoredAudio) deleteAudio(audioKeyOf(node)).catch(() => {});
             setManualBpmInput("");
             setSectionBpmInputs({});
             onClear();

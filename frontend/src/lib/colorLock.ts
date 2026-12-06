@@ -71,6 +71,24 @@ export async function checkColorLock(
   return { ...toStatus(data as Raw), ok: !!(data as Raw).ok };
 }
 
+/**
+ * Same check (same wrong-guess counter, same 24-hour lockout), but a correct
+ * answer also leaves a short single-use proof on the server that Round
+ * Exchange needs. Used only when swapping or transferring rounds.
+ */
+export async function checkColorLockForExchange(
+  groupId: string,
+  combo: readonly string[],
+): Promise<ColorLockCheck> {
+  await ensureSession();
+  const { data, error } = await supabase.rpc("color_lock_verify_for_exchange", {
+    p_group_id: groupId,
+    p_combo: joinCombo(combo),
+  });
+  if (error) throw error;
+  return { ...toStatus(data as Raw), ok: !!(data as Raw).ok };
+}
+
 /** Developer only: ids of every group that has a color lock. */
 export async function listColorLockedGroups(): Promise<Set<string>> {
   const { data, error } = await supabase.rpc("color_lock_list");

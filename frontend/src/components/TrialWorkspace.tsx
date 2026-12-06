@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 
+import { audioKeyOf } from "../lib/audioStore";
 import CodeGenerator from "./CodeGenerator";
 import ConfirmDialog from "./ConfirmDialog";
 import PinRemapNotice from "./PinRemapNotice";
@@ -753,7 +754,7 @@ function TrialWorkspace({
                 key={`${trialSong.id}-${version}`}
                 groupNode={trialGroup}
                 animationNode={trialSong}
-                audioSourceId={realSong.id}
+                audioSourceId={audioKeyOf(realSong)}
                 onFramesChange={(frames) => editRound(previewRound, { frames })}
                 onTimingChange={(timing) => editRound(previewRound, timing)}
                 onSaveTransition={onSaveTransition}

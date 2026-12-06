@@ -3,6 +3,7 @@ import { useNavigate } from "react-router";
 
 import AdminReauthDialog from "../components/AdminReauthDialog";
 import ConfirmDialog from "../components/ConfirmDialog";
+import CrossGroupMigration from "../components/CrossGroupMigration";
 import ParolPreview from "../components/ParolPreview";
 import RenameParolDialog from "../components/RenameParolDialog";
 import { useProjects } from "../context/ProjectContext";
@@ -157,9 +158,15 @@ function DeveloperPage() {
 
   // Walk batch -> section -> group and collect every group with a design.
   const designs: Design[] = [];
+  // Every group (with or without a design) can be a migration source or target.
+  const allGroups: { id: string; label: string }[] = [];
   function collect(parentId: string, trail: string[], ids: string[]) {
     for (const child of getChildren(parentId)) {
       if (child.type === "group") {
+        allGroups.push({
+          id: child.id,
+          label: `${[...trail, displayName(child)].join(" · ")}`,
+        });
         if (hasDesign(child)) {
           designs.push({
             node: child,
@@ -284,6 +291,8 @@ function DeveloperPage() {
         </h1>
 
         <SpecialRoundAdmin />
+
+        <CrossGroupMigration groups={allGroups} />
 
         <p className="dev-count mb-8 mt-8 font-medium text-xl text-fg sm:text-2xl">
           Current designs registered :{" "}

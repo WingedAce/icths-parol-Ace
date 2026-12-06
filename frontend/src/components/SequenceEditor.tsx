@@ -24,7 +24,7 @@ import {
   snapFramesFrom,
   sortChanges,
 } from "../utils/bpmChanges";
-import { loadAudio, saveAudio } from "../lib/audioStore";
+import { audioKeyOf, loadAudio, saveAudio } from "../lib/audioStore";
 import { stable } from "../lib/cloudSync";
 import { localGet, localSet } from "../lib/localDraft";
 import { exportVideo, isVideoExportSupported } from "../utils/videoExport";
@@ -711,9 +711,10 @@ function SequenceEditor({
   // The song uploaded on the Song tab is kept in the browser (see
   // lib/audioStore.ts), so load it automatically and Play has sound
   // without the student picking the file again.
+  const songKey = audioKeyOf(animationNode);
   useEffect(() => {
     let cancelled = false;
-    loadAudio(audioSourceId ?? animationNode.id)
+    loadAudio(audioSourceId ?? songKey)
       .then((blob) => {
         if (cancelled || !blob) return;
         setAudioUrl(URL.createObjectURL(blob));
@@ -722,7 +723,7 @@ function SequenceEditor({
     return () => {
       cancelled = true
     };
-  }, [animationNode.id, audioSourceId]);
+  }, [songKey, audioSourceId]);
 
   // The BPM box closes on Esc or a click anywhere else.
   useEffect(() => {
@@ -2665,7 +2666,7 @@ function SequenceEditor({
               setIsPlaying(false);
               setAudioUrl(URL.createObjectURL(file));
               if (!audioSourceId) {
-                saveAudio(animationNode.id, file).catch(() => {});
+                saveAudio(songKey, file).catch(() => {});
               }
             }}
           />

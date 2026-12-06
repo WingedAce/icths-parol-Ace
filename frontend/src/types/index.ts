@@ -68,6 +68,25 @@ export type ProjectNode = {
   // transitions) taken the moment they were about to be wiped, newest last.
   // Only the last few are kept. See setNodeFrames and "Restore keyframes".
   frameBackups?: FrameBackup[];
+  // On a round's song slot: where its mp3 is in the "audio" bucket. Missing
+  // means the slot's own id (how every older round works). Round exchange and
+  // migration move this pointer instead of copying files around.
+  audioKey?: string;
+  // On a round's song slot, only after a developer migration whose source had
+  // a DIFFERENT zone map / pins / drawing than the destination group. That one
+  // round then uses its own layout; every other round keeps the group's.
+  layout?: RoundLayout;
+};
+
+export type RoundLayout = {
+  zones?: Zone[];
+  pinMappings?: PinMapping[];
+  tricolorGroups?: TricolorGroup[];
+  lostZonePins?: Record<number, number>;
+  imageWidth?: number;
+  imageHeight?: number;
+  // The drawing in the "drawings" bucket.
+  imageKey?: string;
 };
 
 // A safety copy of a song's keyframes, taken just before they were emptied.

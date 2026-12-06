@@ -61,6 +61,9 @@ type ProjectContextType = {
   // Their changes stay on screen and on this device; they are not reverted.
   rejectedCount: number;
   saveNow: () => Promise<boolean>;
+  // Re-reads these nodes from the cloud right away (used after a Round
+  // Exchange / migration changed them on the server).
+  pullNow: (ids: string[]) => Promise<void>;
   workspaces: Workspace[];
   getChildren: (parentId: string) => ProjectNode[];
   getNode: (id: string) => ProjectNode | undefined;
@@ -607,6 +610,18 @@ export function ProjectProvider({ children }: { children: ReactNode }) {
     } finally {
       refreshStatus();
     }
+  }
+
+  function pullNow(ids: string[]): Promise<void> {
+    return new Promise((resolve) => {
+      enqueue(async () => {
+        try {
+          await pullTask(new Set(ids));
+        } finally {
+          resolve();
+        }
+      });
+    });
   }
 
   function schedulePull() {
@@ -1525,6 +1540,7 @@ export function ProjectProvider({ children }: { children: ReactNode }) {
         lastSavedAt,
         rejectedCount,
         saveNow,
+        pullNow,
         workspaces,
         getChildren,
         getNode,

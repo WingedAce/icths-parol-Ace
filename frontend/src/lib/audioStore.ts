@@ -32,3 +32,21 @@ export async function deleteAudio(id: string): Promise<void> {
   const { error } = await supabase.storage.from(BUCKET).remove([id]);
   if (error) throw error;
 }
+
+// Where a round's song file lives. Older rounds have no pointer: their file is
+// stored under the slot's own id.
+export function audioKeyOf(node: { id: string; audioKey?: string }): string {
+  return node.audioKey || node.id;
+}
+
+export function newAudioKey(): string {
+  return `audio-${crypto.randomUUID()}`;
+}
+
+// Copies a song file to another key (used by Transfer so two rounds never
+// share one file). Returns false if there was no source file.
+export async function copyAudio(from: string, to: string): Promise<boolean> {
+  await supabase.storage.from(BUCKET).remove([to]).catch(() => {});
+  const { error } = await supabase.storage.from(BUCKET).copy(from, to);
+  return !error;
+}
