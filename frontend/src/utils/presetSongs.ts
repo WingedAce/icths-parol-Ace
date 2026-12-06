@@ -14,5 +14,5 @@ export type PresetSong = {
 export const ROUND_3_PRESET: PresetSong = {
   id: "ligligan-parul",
   title: "Ligligan Parul",
-  label: "Ligligan Parul (0:03 – 2:03)",
+  label: "Ligligan Parul (0:04 – 2:04)",
 };
