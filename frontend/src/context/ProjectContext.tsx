@@ -118,7 +118,7 @@ type ProjectContextType = {
   // the Special Round reset marker). Everything else on the node is left as is.
   setNodeExtras: (
     id: string,
-    extras: Pick<ProjectNode, "transitions" | "specialEpoch" | "logbook">,
+    extras: Pick<ProjectNode, "transitions" | "specialEpoch" | "logbook" | "intro">,
   ) => void;
 };
 
@@ -1486,7 +1486,7 @@ export function ProjectProvider({ children }: { children: ReactNode }) {
 
   function setNodeExtras(
     id: string,
-    extras: Pick<ProjectNode, "transitions" | "specialEpoch" | "logbook">,
+    extras: Pick<ProjectNode, "transitions" | "specialEpoch" | "logbook" | "intro">,
   ) {
     setNodesByParent((previous) => {
       const next = { ...previous };
