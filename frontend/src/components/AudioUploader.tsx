@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 
 import type { AudioAnalysis, ProjectNode } from "../types";
 import SongChangeDialog from "./SongChangeDialog";
-import { audioKeyOf, deleteAudio, saveAudio } from "../lib/audioStore";
+import { deleteAudio, saveAudio } from "../lib/audioStore";
 import {
   scaleAllTempo,
   scaleSectionTempo,
@@ -10,6 +10,7 @@ import {
   setSectionTempo,
   TEMPO_CORRECTIONS,
 } from "../utils/audioTempo";
+import { baseDuration, outroRoom } from "../utils/outro";
 import { rollSong as pickSong } from "../utils/practiceSongs";
 
 const AUDIO_API_URL =
@@ -55,6 +56,9 @@ function toAudioAnalysis(raw: AudioAnalysisResponse): AudioAnalysis {
 
 type AudioUploaderProps = {
   node: ProjectNode;
+  // Round 3 only: lets the student add a few seconds of the song's real ending
+  // (e.g. the bell) to the timeline without re-uploading. 0 removes it.
+  onSetOutro?: (seconds: number) => void;
   // A new song was uploaded and analyzed. resetKeyframes is true ONLY when the
   // student explicitly chose "Reset keyframes" in the Change Song dialog;
   // otherwise the round's keyframes must be left exactly as they are.
@@ -90,6 +94,8 @@ type AudioUploaderProps = {
   rollSongs?: boolean;
 };
 
+const OUTRO_SECONDS = 3;
+
 function formatDuration(seconds: number) {
   const m = Math.floor(seconds / 60);
   const s = Math.round(seconds % 60);
@@ -98,6 +104,7 @@ function formatDuration(seconds: number) {
 
 function AudioUploader({
   node,
+  onSetOutro,
   onAnalyzed,
   onFreshAnalysis,
   onTempoChange,
@@ -208,7 +215,7 @@ function AudioUploader({
       // We store the ORIGINAL file (not a trimmed copy) — the node's
       // audioAnalysis.clipStart/duration tell any playback UI which
       // window of it to actually use.
-      await saveAudio(audioKeyOf(node), file).catch(() => {});
+      await saveAudio(node.id, file).catch(() => {});
 
       const analysis = toAudioAnalysis(raw);
       onFreshAnalysis(analysis);
@@ -247,7 +254,7 @@ function AudioUploader({
       const blob = await audioRes.blob();
       const data: { analysis: AudioAnalysisResponse } = await dataRes.json();
 
-      await saveAudio(audioKeyOf(node), blob).catch(() => {});
+      await saveAudio(node.id, blob).catch(() => {});
 
       const analysis = toAudioAnalysis(data.analysis);
       onFreshAnalysis(analysis);
@@ -363,6 +370,46 @@ function AudioUploader({
               of {formatDuration(node.audioAnalysis.sourceDuration)}
             </p>
           )}
+
+        {onSetOutro && (
+          <div className="mt-4 text-xs text-fg-muted">
+            {(node.audioAnalysis.outroSeconds ?? 0) > 0 ? (
+              <p>
+                Includes a {node.audioAnalysis.outroSeconds} second outro at the
+                end (for the bell).{" "}
+                <button
+                  type="button"
+                  onClick={() => onSetOutro(0)}
+                  className="cursor-pointer underline hover:text-fg"
+                >
+                  Remove outro
+                </button>
+              </p>
+            ) : outroRoom(node.audioAnalysis) >= 0.5 ? (
+              <p>
+                <button
+                  type="button"
+                  onClick={() => onSetOutro(OUTRO_SECONDS)}
+                  className="cursor-pointer rounded-full bg-elevated px-3 py-1 text-fg-soft transition hover:bg-line-strong hover:text-fg"
+                >
+                  Add {OUTRO_SECONDS} second outro
+                </button>{" "}
+                Lengthens the timeline to{" "}
+                {formatDuration(
+                  baseDuration(node.audioAnalysis) +
+                    Math.min(OUTRO_SECONDS, outroRoom(node.audioAnalysis)),
+                )}{" "}
+                so the end of the song (the bell) is included. No re-upload
+                needed.
+              </p>
+            ) : (
+              <p>
+                No outro can be added: the song has no more audio after the
+                part used here.
+              </p>
+            )}
+          </div>
+        )}
 
         <div className="mt-6 grid grid-cols-3 gap-4 text-center">
           <div>
@@ -572,7 +619,7 @@ function AudioUploader({
               setAskChange(true);
               return;
             }
-            if (!keepStoredAudio) deleteAudio(audioKeyOf(node)).catch(() => {});
+            if (!keepStoredAudio) deleteAudio(node.id).catch(() => {});
             setManualBpmInput("");
             setSectionBpmInputs({});
             onClear();
