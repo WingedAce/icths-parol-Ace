@@ -12,6 +12,18 @@ export type NodeType =
   | "group"
   | "animation";
 
+// A round's own layout (see ProjectNode.layout). `imageKey` names where its
+// drawing is stored; the drawing itself is loaded separately.
+export type RoundLayout = {
+  zones: Zone[];
+  pinMappings: PinMapping[];
+  tricolorGroups?: TricolorGroup[];
+  lostZonePins?: Record<number, number>;
+  imageWidth?: number;
+  imageHeight?: number;
+  imageKey?: string;
+};
+
 export type ProjectNode = {
   id: string;
   name: string;
@@ -31,6 +43,10 @@ export type ProjectNode = {
   // the pin it used to be on. Keyframes only remember pin numbers, so this is
   // how the website can offer to turn the zone back on with its new pin.
   lostZonePins?: Record<number, number>;
+  // On a round's song slot only: this one round's OWN zone map / pins /
+  // drawing, set when a developer migration brought in a round whose layout
+  // differs from the group's. Missing = the round uses the group's layout.
+  layout?: RoundLayout;
   // Audio analysis result, lives on the "animation" node — see
   // AudioAnalysis below. audioFileName is kept only for display (the
   // actual MP3 bytes are never stored, only the analysis result).
