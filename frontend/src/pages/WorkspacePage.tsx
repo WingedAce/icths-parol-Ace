@@ -1,7 +1,5 @@
 import { useEffect, useRef, useState } from "react";
 
-import RoundExchangeDialog from "../components/RoundExchangeDialog";
-import { groupWithRoundLayout, useRoundLayoutImage } from "../lib/useRoundLayout";
 import { useNavigate, useParams } from "react-router";
 
 import { useProjects } from "../context/ProjectContext";
@@ -70,6 +68,7 @@ import { toClip } from "../utils/keyframeClipboard";
 import type { DesignPiece, RoundPiece } from "../components/TrialWorkspace";
 
 import { remapFramesToBeats } from "../utils/audioTiming";
+import { withOutro } from "../utils/outro";
 import { displayName, originalNameIfRenamed } from "../utils/parolName";
 
 import type { AudioAnalysis, Frame, SavedTransition } from "../types";
@@ -374,19 +373,6 @@ function WorkspacePage() {
   onConfirm: () => void;
 } | null>(null);
 
-  const [exchangeOpen, setExchangeOpen] = useState(false);
-
-  // A migrated round's own drawing. This has to be looked up here, above the
-  // early returns below, because hooks must run on every render.
-  const layoutGroupId = pathIds[pathIds.length - 1];
-  const layoutSlot =
-    round <= 3 && layoutGroupId
-      ? getChildren(layoutGroupId).find(
-          (n) => n.type === "animation" && (n.round ?? 1) === round,
-        )
-      : undefined;
-  const roundLayoutImage = useRoundLayoutImage(layoutSlot?.layout?.imageKey);
-
   if (!workspace) {
     return (
       <main className="min-h-screen bg-canvas p-10 text-fg">
@@ -508,14 +494,6 @@ function WorkspacePage() {
           audioAnalysisOriginal: special.song?.original,
         }
       : songSlot;
-
-  // Normally every round shares the group's zone map and drawing. After a
-  // developer migration one round may carry its own; it is resolved here once.
-  const roundLayout = round <= 3 ? songSlot?.layout : undefined;
-  const viewNode =
-    currentNode?.type === "group"
-      ? groupWithRoundLayout(currentNode, roundLayout, roundLayoutImage)
-      : currentNode;
 
   // Makes the song slot of a round the first time it is needed.
   function ensureSongSlot(forRound: number) {
@@ -1007,15 +985,6 @@ async function handleFile(
                 </div>
               )}
 
-              {exchangeOpen && currentNode?.type === "group" && (
-                <RoundExchangeDialog
-                  groupId={currentNode.id}
-                  groupLabel={title}
-                  songNodes={songNodes}
-                  onClose={() => setExchangeOpen(false)}
-                />
-              )}
-
               {/* Round picker */}
               {!practiceOpen && (
               <div className="sr-picker mb-8 flex flex-col items-start gap-3">
@@ -1093,16 +1062,6 @@ async function handleFile(
                     Practice
                   </button>
                 </div>
-
-                {!nodeChain.some((node) => node.locked) && (
-                  <button
-                    type="button"
-                    onClick={() => setExchangeOpen(true)}
-                    className="cursor-pointer rounded-lg bg-surface px-4 py-2 text-sm font-medium text-fg-soft transition hover:bg-elevated hover:text-fg"
-                  >
-                    Exchange rounds
-                  </button>
-                )}
                 </div>
 
                 {!trialOpen && round > 1 && (
@@ -1277,15 +1236,6 @@ async function handleFile(
               />
             )}
 
-            {!trialOpen && round === 1 && roundLayout &&
-              (groupTab === "zones" || groupTab === "pins") && (
-                <p className="mb-6 rounded-lg bg-elevated px-4 py-3 text-xs leading-relaxed text-fg-soft">
-                  Round 1 was migrated with its own zone map and pins, so Preview
-                  and Code show those. This tab edits the group&apos;s layout, which
-                  Rounds 2 and 3 use.
-                </p>
-              )}
-
             {!trialOpen && round === 1 && groupTab === "zones" && (
               <>
                 {!currentNode.imageDataUrl ? (
@@ -1452,6 +1402,27 @@ async function handleFile(
                 node={animationChild}
                 maxClipSeconds={round === 5 || round === 6 ? 60 : undefined}
                 rollSongs={round === 5 || round === 6}
+                onSetOutro={
+                  round === 3
+                    ? (seconds: number) => {
+                        // Changes only the length of the timeline (and the
+                        // saved "detected" copy, so a tempo reset keeps it).
+                        const current = animationChild.audioAnalysis;
+                        if (!current) return;
+                        setNodeAudio(
+                          animationChild.id,
+                          animationChild.audioFileName ?? "",
+                          withOutro(current, seconds),
+                        );
+                        if (animationChild.audioAnalysisOriginal) {
+                          setNodeAudioOriginal(
+                            animationChild.id,
+                            withOutro(animationChild.audioAnalysisOriginal, seconds),
+                          );
+                        }
+                      }
+                    : undefined
+                }
                 onAnalyzed={(
                   fileName: string,
                   analysis: AudioAnalysis,
@@ -1517,7 +1488,7 @@ async function handleFile(
                   audioSourceId={round === 4 ? SPECIAL_SONG_ID : undefined}
                   readOnly={timedFinished || specialTimeUp || specialCountdown}
                   arrowKeys
-                  groupNode={viewNode}
+                  groupNode={currentNode}
                   animationNode={animationChild}
                   onFramesChange={(frames) => {
                     if (!timedFrozen && !specialTimeUp) setNodeFrames(animationChild.id, frames);
@@ -1587,12 +1558,12 @@ async function handleFile(
                 key={animationChild.id}
                 round={round}
                 pinMappings={
-                  viewNode.pinMappings ?? []
+                  currentNode.pinMappings ?? []
                 }
                 tricolorGroups={
-                  viewNode.tricolorGroups ?? []
+                  currentNode.tricolorGroups ?? []
                 }
-                zones={viewNode.zones ?? []}
+                zones={currentNode.zones ?? []}
                 frames={animationChild.frames ?? []}
                 audioAnalysis={
                   animationChild.audioAnalysis
