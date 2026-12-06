@@ -1402,6 +1402,11 @@ async function handleFile(
                 node={animationChild}
                 maxClipSeconds={round === 5 || round === 6 ? 60 : undefined}
                 rollSongs={round === 5 || round === 6}
+                onIntroChange={
+                  round === 3
+                    ? (intro) => setNodeExtras(animationChild.id, { intro })
+                    : undefined
+                }
                 onSetOutro={
                   round === 3
                     ? (seconds: number) => {
