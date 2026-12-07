@@ -33,6 +33,7 @@ function readDuration(file: File): Promise<number> {
 // 0 means no intro) and the sound that plays during it.
 export default function IntroPanel({ intro, onChange }: IntroPanelProps) {
   const seconds = intro?.seconds ?? 0;
+  const hasFrames = (intro?.frames?.length ?? 0) > 0;
   // What is being typed in the box (null = not typing, show the real length).
   const [typed, setTyped] = useState<string | null>(null);
   const text = typed ?? String(seconds);
@@ -47,8 +48,9 @@ export default function IntroPanel({ intro, onChange }: IntroPanelProps) {
         ? `The longest an intro can be is ${MAX_INTRO_SECONDS} seconds.`
         : "",
     );
-    if (next === 0 && !intro?.audioKey) {
-      // Nothing left to keep: no length and no sound is simply no intro.
+    if (next === 0 && !intro?.audioKey && !hasFrames) {
+      // Nothing left to keep: no length, no sound and no keyframes is simply
+      // no intro.
       onChange(undefined);
       return;
     }
@@ -68,6 +70,7 @@ export default function IntroPanel({ intro, onChange }: IntroPanelProps) {
           ? seconds
           : clampIntroSeconds(Math.round((await readDuration(file)) * 10) / 10);
       onChange({
+        ...intro,
         seconds: length,
         audioFileName: file.name,
         audioKey: key,
@@ -83,14 +86,25 @@ export default function IntroPanel({ intro, onChange }: IntroPanelProps) {
     if (!intro?.audioKey) return;
     setError(null);
     await deleteAudio(intro.audioKey).catch(() => {});
-    if (seconds > 0) {
-      onChange({ seconds });
+    const rest: IntroSettings = { ...intro };
+    delete rest.audioKey;
+    delete rest.audioFileName;
+    if (seconds > 0 || hasFrames) {
+      onChange({ ...rest, seconds });
     } else {
       onChange(undefined);
     }
   }
 
   async function removeIntro() {
+    if (
+      hasFrames &&
+      !window.confirm(
+        "This also deletes the keyframes you made in the intro. Remove the intro?",
+      )
+    ) {
+      return;
+    }
     if (intro?.audioKey) await deleteAudio(intro.audioKey).catch(() => {});
     setNote("");
     onChange(undefined);
@@ -103,7 +117,8 @@ export default function IntroPanel({ intro, onChange }: IntroPanelProps) {
         An optional lead-in before the song. It has its own length (up to{" "}
         {MAX_INTRO_SECONDS} seconds) and its own sound, and it never moves
         your beats or keyframes. The Preview plays it first and shows it
-        attached to the start of the timeline.
+        attached to the start of the timeline. Add its keyframes on the
+        Preview tab with Edit intro.
       </p>
 
       <div className="mt-4 flex flex-wrap items-center gap-3">
@@ -150,7 +165,11 @@ export default function IntroPanel({ intro, onChange }: IntroPanelProps) {
       />
       <p className="mt-1 text-xs text-fg-muted">
         {seconds > 0
-          ? `Intro: ${seconds} second${seconds === 1 ? "" : "s"}`
+          ? `Intro: ${seconds} second${seconds === 1 ? "" : "s"}${
+              hasFrames
+                ? ` · ${intro?.frames?.length} keyframe${intro?.frames?.length === 1 ? "" : "s"} (keyframes past the end are ignored)`
+                : ""
+            }`
           : "No intro. Set a length above, or upload a sound."}
         {note && <span className="text-warn"> {note}</span>}
       </p>
