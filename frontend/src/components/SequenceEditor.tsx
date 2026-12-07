@@ -25,7 +25,7 @@ import {
   sortChanges,
 } from "../utils/bpmChanges";
 import { audioKeyOf, loadAudio, saveAudio } from "../lib/audioStore";
-import { introSecondsOf } from "../utils/intro";
+import { introAnalysisOf, introSecondsOf } from "../utils/intro";
 import { stable } from "../lib/cloudSync";
 import { localGet, localSet } from "../lib/localDraft";
 import { exportVideo, isVideoExportSupported } from "../utils/videoExport";
@@ -54,6 +54,7 @@ import {
   tricolorColor,
 } from "../utils/pins";
 import type {
+  AudioAnalysis,
   AudioSection,
   BpmChange,
   Frame,
@@ -106,6 +107,8 @@ function makeLastResult<T>() {
 }
 const lastInbetweens = makeLastResult<Frame[]>();
 const lastAllFrames = makeLastResult<Frame[]>();
+const lastIntroAnalysis = makeLastResult<AudioAnalysis | undefined>();
+const lastIntroInbetweens = makeLastResult<Frame[]>();
 
 type SequenceEditorProps = {
   // The Group node: owns the drawing, zones and pin mappings.
@@ -963,6 +966,54 @@ function SequenceEditor({
     [...frames, ...inbetweens].sort((a, b) => a.time - b.time),
   );
 
+  // The intro's own keyframes (edited on the Intro view), worked out the same
+  // way as the song's: keyframes plus in-betweens on the intro's beat grid.
+  // Only used to light the preview while the playhead is inside the intro.
+  const introKeyframes = animationNode.intro?.frames;
+  const introAn = lastIntroAnalysis.get(
+    [introSecs, animationNode.intro?.bpmChanges, baseAnalysis?.bpm],
+    () =>
+      effectiveAnalysis(
+        introAnalysisOf(animationNode.intro, baseAnalysis?.bpm),
+        animationNode.intro?.bpmChanges,
+      ),
+  );
+  const introKeys = (introKeyframes ?? [])
+    .filter((f) => f.time <= introSecs + 0.001)
+    .sort((a, b) => a.time - b.time);
+  const introAll = lastIntroInbetweens.get(
+    [
+      introAn,
+      introKeyframes,
+      groupNode.pinMappings,
+      groupNode.zones,
+      groupNode.tricolorGroups,
+    ],
+    () =>
+      introAn && introKeys.length > 0
+        ? [
+            ...introKeys,
+            ...buildInbetweens(
+              introAn,
+              introKeys,
+              analogPins,
+              mergedGroups,
+              positions,
+            ),
+          ].sort((a, b) => a.time - b.time)
+        : [],
+  );
+  const introFrameAt = (t: number): Frame | undefined => {
+    const key = introKeys.find((f) => Math.abs(f.time - t) < SAME_MOMENT);
+    if (key) return key;
+    let current: Frame | undefined;
+    for (const frame of introAll) {
+      if (frame.time <= t + SAME_MOMENT) current = frame;
+      else break;
+    }
+    return current;
+  };
+
   const span = duration || 1;
 
   // ---- Where the playhead is ----
@@ -1002,11 +1053,13 @@ function SequenceEditor({
   const keyframeHere = frames.find(
     (f) => Math.abs(f.time - time) < SAME_MOMENT,
   );
-  // During the intro the lights are off: the intro has no keyframes.
+  // During the intro the lights follow the intro's own keyframes (none yet
+  // means dark). The song's keyframes take over when the song starts.
   const inIntro = introPos !== null;
-  const litNow = inIntro ? [] : litPinsAt(time);
-  const levelsNow = inIntro ? undefined : levelsAt(time);
-  const colorsNow = inIntro ? undefined : colorsAt(time);
+  const introFrameNow = inIntro ? introFrameAt(introPos) : undefined;
+  const litNow = inIntro ? (introFrameNow?.litPins ?? []) : litPinsAt(time);
+  const levelsNow = inIntro ? introFrameNow?.levels : levelsAt(time);
+  const colorsNow = inIntro ? introFrameNow?.tricolors : colorsAt(time);
 
   const inbetweenHere = keyframeHere
     ? undefined
@@ -1850,6 +1903,13 @@ function SequenceEditor({
             <span className="pointer-events-none absolute left-1.5 top-1 text-[9px] uppercase tracking-wide text-fg-muted">
               Intro
             </span>
+            {introKeys.map((f) => (
+              <div
+                key={f.id}
+                className="pointer-events-none absolute bottom-1 h-2.5 w-1 -translate-x-1/2 rounded-full bg-pine"
+                style={{ left: `${(f.time / introSecs) * 100}%` }}
+              />
+            ))}
             {introPos !== null && (
               <div
                 className="pointer-events-none absolute inset-y-0 w-0.5 bg-fg"
