@@ -69,6 +69,7 @@ import type { DesignPiece, RoundPiece } from "../components/TrialWorkspace";
 
 import { remapFramesToBeats } from "../utils/audioTiming";
 import { withOutro } from "../utils/outro";
+import { introNodeOf } from "../utils/intro";
 import { displayName, originalNameIfRenamed } from "../utils/parolName";
 
 import type { AudioAnalysis, Frame, SavedTransition } from "../types";
@@ -160,6 +161,20 @@ const typeLabels: Record<NodeType, string> = {
   group: "Group",
   animation: "Animation",
 };
+
+// Keeps the intro stand-in node the same object until what it is made from
+// changes, so the keyframe editor doesn't redo its work on every render.
+const lastIntroNode = (() => {
+  let last: { deps: unknown[]; value: ProjectNode | undefined } | null = null;
+  return {
+    get(deps: unknown[], compute: () => ProjectNode | undefined) {
+      if (last && last.deps.every((d, i) => d === deps[i])) return last.value;
+      const value = compute();
+      last = { deps, value };
+      return value;
+    },
+  };
+})();
 
 function WorkspacePage() {
   const { workspaceId, "*": nestedPath } = useParams();
@@ -264,6 +279,8 @@ function WorkspacePage() {
     special.clockOffset,
   );
   const [endingTest, setEndingTest] = useState(false);
+  // Round 3 Preview: editing the intro's keyframes instead of the song's.
+  const [editingIntro, setEditingIntro] = useState(false);
   // The round being worked on. 4 = the Special Round (its own song slot,
   // keyframes and code; Zone Map and Pins are the group's shared ones).
   // The Practice tab (5) is a normal round-like slot of its own next to it.
@@ -494,6 +511,16 @@ function WorkspacePage() {
           audioAnalysisOriginal: special.song?.original,
         }
       : songSlot;
+
+  // Round 3: the intro as a stand-in song, so the normal keyframe editor can
+  // edit its keyframes (see utils/intro.ts).
+  const introNode =
+    round === 3 && animationChild
+      ? lastIntroNode.get(
+          [animationChild.id, animationChild.intro, animationChild.audioAnalysis?.bpm],
+          () => introNodeOf(animationChild),
+        )
+      : undefined;
 
   // Makes the song slot of a round the first time it is needed.
   function ensureSongSlot(forRound: number) {
@@ -1489,6 +1516,46 @@ async function handleFile(
 
             {!trialOpen && groupTab === "preview" && animationChild && (
               <div className="mx-auto max-w-3xl">
+                {introNode && (
+                  <div className="mb-4 flex justify-center gap-2">
+                    {([false, true] as const).map((isIntro) => (
+                      <button
+                        key={String(isIntro)}
+                        type="button"
+                        onClick={() => setEditingIntro(isIntro)}
+                        className={`cursor-pointer rounded-full px-4 py-1.5 text-xs transition ${
+                          editingIntro === isIntro
+                            ? "bg-line-strong text-fg"
+                            : "bg-elevated text-fg-muted hover:text-fg"
+                        }`}
+                      >
+                        {isIntro ? "Edit intro" : "Edit song"}
+                      </button>
+                    ))}
+                  </div>
+                )}
+                {introNode && editingIntro ? (
+                  <SequenceEditor
+                    key={introNode.id}
+                    audioSourceId={animationChild.intro?.audioKey}
+                    readOnly={timedFinished || specialTimeUp || specialCountdown}
+                    arrowKeys
+                    groupNode={currentNode}
+                    animationNode={introNode}
+                    onFramesChange={(frames) => {
+                      if (!timedFrozen && !specialTimeUp && animationChild.intro)
+                        setNodeExtras(animationChild.id, {
+                          intro: { ...animationChild.intro, frames },
+                        });
+                    }}
+                    onTimingChange={(timing) => {
+                      if (!timedFrozen && !specialTimeUp && animationChild.intro)
+                        setNodeExtras(animationChild.id, {
+                          intro: { ...animationChild.intro, ...timing },
+                        });
+                    }}
+                  />
+                ) : (
                 <SequenceEditor
                   key={`${animationChild.id}:${round === 4 ? special.songVersion ?? "" : ""}`}
                   audioSourceId={round === 4 ? SPECIAL_SONG_ID : undefined}
@@ -1540,6 +1607,7 @@ async function handleFile(
                   }
                   transitionLibrary={practiceSlot?.transitions ?? []}
                 />
+                )}
                 {round === 5 && (animationChild.transitions ?? []).length > 0 && (
                   <details className="mt-10">
                     <summary className="cursor-pointer text-xs text-fg-muted hover:text-fg-soft">
@@ -1575,6 +1643,7 @@ async function handleFile(
                   animationChild.audioAnalysis
                 }
                 bpmChanges={animationChild.bpmChanges}
+                intro={round === 3 ? animationChild.intro : undefined}
                 songName={animationChild.audioFileName ?? animationChild.name}
               />
             )}
