@@ -34,6 +34,14 @@ export type IntroSettings = {
   audioFileName?: string;
   // Where the sound file lives in the audio store.
   audioKey?: string;
+  // The intro's own keyframes. Times run from 0 to `seconds` (the start of the
+  // intro, not the song). Edited on the Preview tab's Intro view and played
+  // before the song, also by the code generator.
+  frames?: Frame[];
+  // Same meaning as on the song: beat snapping or free placement, and BPM
+  // change points, but for the intro's own beat grid.
+  timingMode?: TimingMode;
+  bpmChanges?: BpmChange[];
 };
 
 export type ProjectNode = {
