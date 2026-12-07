@@ -14,14 +14,14 @@ const GROUPS: CreditGroup[] = [
   {
     title: "Website Developers",
     names: [
+      { name: "Gabriel Puyo" },
+      { name: "Kalix Cruz" },
       { name: "Reece Mangune" },
       { name: "Xander Pacat" },
       { name: "Yuan Cabrera" },
       { name: "Enzo Yutuc" },
       { name: "Josh Sanchez" },
       { name: "Red Reyes" },
-      { name: "Gabriel Puyo" },
-      { name: "Kalix Cruz" },
     ],
   },
   {
