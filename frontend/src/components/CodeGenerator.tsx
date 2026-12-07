@@ -6,6 +6,7 @@ import type {
   AudioAnalysis,
   BpmChange,
   Frame,
+  IntroSettings,
   PinMapping,
   TricolorGroup,
   Zone,
@@ -25,8 +26,10 @@ import {
   TABLE_BITS,
   buildSequence,
   packShow,
+  type IntroPart,
   type SequenceBuild,
 } from "../utils/sequenceExport";
+import { introAnalysisOf, introSecondsOf } from "../utils/intro";
 
 type CodeGeneratorProps = {
   pinMappings: PinMapping[];
@@ -35,6 +38,9 @@ type CodeGeneratorProps = {
   frames?: Frame[];
   audioAnalysis?: AudioAnalysis;
   bpmChanges?: BpmChange[];
+  // Round 3: the intro and its own keyframes. They are scheduled first, and
+  // the song's lights follow once the intro's length has passed.
+  intro?: IntroSettings;
   songName: string;
   round?: number;
 };
@@ -113,7 +119,8 @@ function generateSketch(
   loop: boolean,
 ): string {
   const pinList = pins.join(", ");
-  const durationMs = analysis ? Math.round(analysis.duration * 1000) : 0;
+  const durationMs =
+    (analysis ? Math.round(analysis.duration * 1000) : 0) + build.introMs;
   const lastEventMs = build.events.reduce(
     (latest, e) => Math.max(latest, e.timeMs),
     0,
@@ -273,9 +280,20 @@ function CodeGenerator({
   frames = [],
   audioAnalysis: storedAnalysis,
   bpmChanges,
+  intro,
   round = 1,
 }: CodeGeneratorProps) {
   const audioAnalysis = effectiveAnalysis(storedAnalysis, bpmChanges);
+  // The intro's own beat grid (see utils/intro.ts), with its BPM changes.
+  const introBase = introAnalysisOf(intro, storedAnalysis?.bpm);
+  const introPart: IntroPart | undefined =
+    intro && introBase
+      ? {
+          seconds: introSecondsOf(intro),
+          analysis: effectiveAnalysis(introBase, intro.bpmChanges),
+          frames: intro.frames ?? [],
+        }
+      : undefined;
   const [code, setCode] = useState<string | null>(null);
   const [build, setBuild] = useState<SequenceBuild | null>(null);
   const [showCredits, setShowCredits] = useState(false);
@@ -302,6 +320,7 @@ function CodeGenerator({
       pinMappings,
       tricolorGroups,
       zones,
+      introPart,
     );
     setBuild(result);
     setCode(
@@ -451,7 +470,11 @@ function CodeGenerator({
                             .map((seg) => round1(seg.bpm))
                             .join(" → ")
                         : round1(audioAnalysis.bpm)
-                    } BPM · ${audioAnalysis.duration.toFixed(1)}s · `
+                    } BPM · ${
+                      build.introMs > 0
+                        ? `${(build.introMs / 1000).toFixed(1)}s intro + `
+                        : ""
+                    }${audioAnalysis.duration.toFixed(1)}s · `
                   : ""}
                 {build.events.length} event{build.events.length === 1 ? "" : "s"}{" "}
                 · about {Math.max(1, Math.ceil(build.showBytes / 1024))} KB
@@ -471,6 +494,8 @@ function CodeGenerator({
               ))}
               <p className="text-xs text-fg-muted">
                 {`Heads up: the lights start as soon as the Arduino powers up or you press its RESET button. Press play on the song when they start.`}
+                {build.introMs > 0 &&
+                  ` The show begins with a ${(build.introMs / 1000).toFixed(1)} second intro, so play the intro sound at the start and the song once the intro ends.`}
                 {(audioAnalysis?.clipStart ?? 0) > 0 &&
                   ` Play the song from ${formatClock(audioAnalysis?.clipStart ?? 0)}, the part you picked on the Song tab.`}
               </p>
