@@ -416,7 +416,7 @@ export default function SpecialRoundAdmin() {
           <AudioUploader
             node={songNode}
             keepStoredAudio
-            maxClipSeconds={60}
+            maxClipSeconds={90}
             onFreshAnalysis={(analysis) => {
               freshOriginal.current = analysis;
             }}
