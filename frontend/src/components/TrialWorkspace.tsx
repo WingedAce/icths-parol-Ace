@@ -771,6 +771,7 @@ function TrialWorkspace({
                 frames={trialSong.frames ?? []}
                 audioAnalysis={trialSong.audioAnalysis}
                 bpmChanges={trialSong.bpmChanges}
+                intro={trialSong.intro}
                 songName={trialSong.audioFileName ?? trialSong.name}
               />
             ) : null
