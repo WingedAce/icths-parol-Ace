@@ -67,6 +67,16 @@ export type SequenceBuild = {
   warnings: string[];
   // Size of the show once packed for the Arduino (see packShow).
   showBytes: number;
+  // How long the intro runs before the song's lights start (0 = no intro).
+  introMs: number;
+};
+
+// The intro's part of a show: its own keyframes and beat grid. Its lights run
+// first, from 0 to `seconds`, then the song's lights follow (see buildSequence).
+export type IntroPart = {
+  seconds: number;
+  analysis: AudioAnalysis;
+  frames: Frame[];
 };
 
 const TRICOLOR_MIX_COLOR = true;
@@ -102,6 +112,7 @@ export function buildSequence(
   pinMappings: PinMapping[],
   tricolorGroups: TricolorGroup[],
   zones: Zone[] = [],
+  intro?: IntroPart,
 ): SequenceBuild {
   const warnings: string[] = [];
 
@@ -144,32 +155,67 @@ export function buildSequence(
       color: tricolorColor(g, undefined),
     }));
 
-  if (!analysis || frames.length === 0) {
+  // The intro only counts if it has keyframes inside its own length. Keyframes
+  // past the end of the intro (it was made shorter later) are ignored.
+  const introFrames = intro
+    ? intro.frames.filter((f) => f.time <= intro.seconds + 0.001)
+    : [];
+  const introMs = intro ? Math.round(intro.seconds * 1000) : 0;
+  const hasIntroShow = intro !== undefined && introFrames.length > 0;
+  const hasSongShow = analysis !== undefined && frames.length > 0;
+
+  if (!hasIntroShow && !hasSongShow) {
     return {
       events: [],
       dimmablePins: Array.from(dimmable),
       tricolor: groups,
       warnings,
       showBytes: 0,
+      introMs,
     };
   }
 
-  const keys = [...frames].sort((a, b) => a.time - b.time);
-  const inbetweens = buildInbetweens(
-    analysis,
-    keys,
-    analog,
-    groups,
-    pinPositions(zones, pinMappings),
-  );
-  const all = [...keys, ...inbetweens].sort((a, b) => a.time - b.time);
+  // One piece of the show: the intro, then the song (shifted by the intro's
+  // length). Each has its own keyframes, in-betweens and beat grid.
+  const positions = pinPositions(zones, pinMappings);
+  const buildPart = (
+    partAnalysis: AudioAnalysis,
+    partFrames: Frame[],
+    offsetMs: number,
+    label: string,
+  ) => {
+    const keys = [...partFrames].sort((a, b) => a.time - b.time);
+    const inbetweens = buildInbetweens(
+      partAnalysis,
+      keys,
+      analog,
+      groups,
+      positions,
+    );
+    return {
+      analysis: partAnalysis,
+      all: [...keys, ...inbetweens].sort((a, b) => a.time - b.time),
+      offsetMs,
+      label,
+      firstKeyTime: keys.length > 0 ? keys[0].time : 0,
+    };
+  };
 
-  const beats = analysis.beatTimes;
-  const noteFor = (t: number) => {
+  const parts = [
+    ...(hasIntroShow && intro
+      ? [buildPart(intro.analysis, introFrames, 0, "intro")]
+      : []),
+    ...(hasSongShow && analysis
+      ? [buildPart(analysis, frames, introMs, "")]
+      : []),
+  ];
+
+  const noteFor = (partAnalysis: AudioAnalysis, label: string, t: number) => {
+    const beats = partAnalysis.beatTimes;
     const section =
-      analysis.sections.find((s) => t >= s.start && t < s.end) ??
-      analysis.sections[analysis.sections.length - 1];
-    const sectionNo = section ? analysis.sections.indexOf(section) + 1 : 0;
+      partAnalysis.sections.find((s) => t >= s.start && t < s.end) ??
+      partAnalysis.sections[partAnalysis.sections.length - 1];
+    const sectionNo = section ? partAnalysis.sections.indexOf(section) + 1 : 0;
     let best = -1;
     let bestDistance = Infinity;
     beats.forEach((b, i) => {
@@ -179,17 +225,17 @@ export function buildSequence(
         best = i;
       }
     });
-    const parts = [`${t.toFixed(2)}s`];
-    if (best >= 0 && bestDistance < 0.05) parts.push(`beat ${best + 1}`);
-    if (section) {
-      const bpmHere = analysis.tempoSegments
-        ? segmentBpmAt(analysis.tempoSegments, t)
+    const noteParts = [`${label ? label + " " : ""}${t.toFixed(2)}s`];
+    if (best >= 0 && bestDistance < 0.05) noteParts.push(`beat ${best + 1}`);
+    if (section && !label) {
+      const bpmHere = partAnalysis.tempoSegments
+        ? segmentBpmAt(partAnalysis.tempoSegments, t)
         : section.bpm;
-      parts.push(
+      noteParts.push(
         `section ${sectionNo} (${Math.round(bpmHere * 10) / 10} BPM)`,
       );
     }
-    return parts.join(" · ");
+    return noteParts.join(" · ");
   };
 
   const current = new Map<number, number>(pins.map((p) => [p, 0]));
@@ -202,8 +248,14 @@ export function buildSequence(
     events.push({ timeMs, pin, value, note });
   };
 
-  for (const frame of all) {
-    const timeMs = Math.max(0, Math.round(frame.time * 1000));
+  for (const part of parts) {
+    // The intro is over and the song's first keyframe comes later than the
+    // song's start: the lights are off until then (same as in the preview).
+    if (part.label === "" && hasIntroShow && part.firstKeyTime > 0.0005) {
+      for (const pin of pins) emit(introMs, pin, 0, "intro ends");
+    }
+  for (const frame of part.all) {
+    const timeMs = Math.max(0, Math.round(frame.time * 1000)) + part.offsetMs;
     const lit = new Set(frame.litPins);
     const tricolorNote = groups
       .filter((g) => g.pins.some((p) => lit.has(p)))
@@ -212,7 +264,7 @@ export function buildSequence(
           `tricolor ${g.pins.join("+")}: ${colorName(tricolorColor(g, frame.tricolors))}`,
       )
       .join(" · ");
-    const note = [noteFor(frame.time), tricolorNote]
+    const note = [noteFor(part.analysis, part.label, frame.time), tricolorNote]
       .filter((part) => part.length > 0)
       .join(" · ");
 
@@ -248,9 +300,18 @@ export function buildSequence(
       });
     }
   }
+  }
+
+  // If only the intro has keyframes, the lights go off when it ends.
+  if (!hasSongShow) {
+    for (const pin of pins) emit(introMs, pin, 0, "intro ends");
+  }
 
   const lastMs = events.length > 0 ? events[events.length - 1].timeMs : 0;
-  const endMs = Math.max(lastMs, Math.round(analysis.duration * 1000));
+  const endMs = Math.max(
+    lastMs,
+    introMs + (analysis ? Math.round(analysis.duration * 1000) : 0),
+  );
   for (const pin of pins) {
     if ((current.get(pin) ?? 0) !== 0) {
       current.set(pin, 0);
@@ -271,5 +332,6 @@ export function buildSequence(
     tricolor: groups,
     warnings,
     showBytes,
+    introMs,
   };
 }
