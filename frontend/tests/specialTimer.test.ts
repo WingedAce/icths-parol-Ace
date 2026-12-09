@@ -1,6 +1,6 @@
 // Run with: npm test   (Node's built-in test runner, no extra packages)
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { test } from "node:test";
 
 import {
@@ -130,18 +130,30 @@ test("clock text", () => {
   assert.equal(formatClock(0), "00:00");
 });
 
-test("the deadline is still December 7, 2026, 3:00 PM Philippine time", () => {
+test("no fixed deadline is left in the code: the schedule comes from Supabase", () => {
+  const root = new URL("../src/", import.meta.url);
+  const files: URL[] = [];
+  const walk = (dir: URL) => {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const child = new URL(entry.name + (entry.isDirectory() ? "/" : ""), dir);
+      if (entry.isDirectory()) walk(child);
+      else if (/\.(ts|tsx)$/.test(entry.name)) files.push(child);
+    }
+  };
+  walk(root);
+  assert.ok(files.length > 20);
+  for (const file of files) {
+    const src = readFileSync(file, "utf8");
+    assert.doesNotMatch(src, /SPECIAL_ROUND_DEADLINE/, file.pathname);
+    assert.doesNotMatch(src, /2026-12-07T15:00/, file.pathname);
+  }
+});
+
+test("the official timer and TEST RUN logic know nothing about the schedule", () => {
+  // Changing the scheduled date can never change the timer's length or a test run.
   const src = readFileSync(
-    new URL("../src/lib/specialRound.ts", import.meta.url),
+    new URL("../src/lib/specialTimer.ts", import.meta.url),
     "utf8",
   );
-  assert.match(
-    src,
-    /SPECIAL_ROUND_DEADLINE = Date\.parse\("2026-12-07T15:00:00\+08:00"\)/,
-  );
-  // 3:00 PM at UTC+8 is 07:00 UTC, independent of any device's local clock.
-  assert.equal(
-    Date.parse("2026-12-07T15:00:00+08:00"),
-    Date.UTC(2026, 11, 7, 7, 0, 0),
-  );
+  assert.doesNotMatch(src, /deadline|schedule/i);
 });

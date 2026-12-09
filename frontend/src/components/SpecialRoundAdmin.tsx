@@ -9,10 +9,10 @@ import {
   setSpecialRoundSong,
   setSpecialRoundTest,
   setSpecialRoundUnlocked,
-  SPECIAL_ROUND_DEADLINE,
   SPECIAL_SONG_ID,
   type SpecialSong,
 } from "../lib/specialRound";
+import { deadlineReached, formatDeadline } from "../lib/specialSchedule";
 import {
   activeRun,
   clampDuration,
@@ -23,6 +23,10 @@ import {
 } from "../lib/specialTimer";
 import { useServerNow, useSpecialRound } from "../lib/useSpecialRound";
 import type { AudioAnalysis, ProjectNode } from "../types";
+import {
+  SpecialRoundNewEvent,
+  SpecialRoundSchedule,
+} from "./SpecialRoundSchedule";
 
 function Switch({
   label,
@@ -58,8 +62,8 @@ function Switch({
 
 // Developer controls for the Special Round, at the top of the Developer
 // Window (the page itself is behind the admin gate, and every change is also
-// checked by the database). Nothing here can move the countdown: the
-// December 7 deadline is fixed in the code.
+// checked by the database). The countdown follows the scheduled date set in
+// "SET DATE FOR SPECIAL ROUND" below; unlocking or locking never moves it.
 // Where this browser remembers whether the Special Round section is open.
 const OPEN_KEY = "parol-dev-special-round";
 
@@ -149,11 +153,13 @@ export default function SpecialRoundAdmin() {
     }
   }
 
-  // Ticks once a second only until the deadline, then stops.
-  const beforeDeadline = Date.now() + special.clockOffset < SPECIAL_ROUND_DEADLINE;
+  // Ticks once a second only until the scheduled date, then stops.
+  const beforeDeadline =
+    special.deadline !== null && Date.now() + special.clockOffset < special.deadline;
   const now = useServerNow(beforeDeadline, special.clockOffset);
   // The countdown has ended and groups are waiting for a developer to unlock.
-  const needsUnlock = now >= SPECIAL_ROUND_DEADLINE && !special.unlocked && special.loaded;
+  const needsUnlock =
+    deadlineReached(special.deadline, now) && !special.unlocked && special.loaded;
 
   // The shared timer: the very same start time and length every group uses
   // (official round if unlocked, otherwise a TEST RUN), not a copy of its own.
@@ -227,11 +233,8 @@ export default function SpecialRoundAdmin() {
     audioAnalysisOriginal: replacing ? undefined : song?.original,
   };
 
-  const deadline = new Date(SPECIAL_ROUND_DEADLINE).toLocaleString("en-US", {
-    timeZone: "Asia/Manila",
-    dateStyle: "medium",
-    timeStyle: "short",
-  });
+  const deadline =
+    special.deadline !== null ? formatDeadline(special.deadline) : null;
 
   return (
     <section
@@ -278,6 +281,8 @@ export default function SpecialRoundAdmin() {
       {/* Everything below opens and closes. It stays mounted (just hidden) so
           nothing in it is lost, e.g. a song being uploaded. */}
       <div id="sr-admin-body" hidden={!open}>
+      <SpecialRoundSchedule special={special} />
+
       <div
         className={`mt-4 flex items-center justify-between gap-4 rounded-xl ${
           needsUnlock ? "sr-reminder-row px-4 py-3" : ""
@@ -290,7 +295,9 @@ export default function SpecialRoundAdmin() {
               ? "Unlocked: groups can use the Special Round now."
               : needsUnlock
                 ? "Groups are waiting. Turn this on to let them start."
-                : `Groups wait on the countdown until ${deadline} (Philippine Time), then for you to unlock. You can also unlock early.`}
+                : deadline === null
+                  ? "No date is set, so groups see a locked screen with no countdown. Set a date above, or unlock now."
+                  : `Groups wait on the countdown until ${deadline} (Philippine Time), then for you to unlock. You can also unlock early.`}
           </p>
         </div>
         <Switch
@@ -454,6 +461,8 @@ export default function SpecialRoundAdmin() {
           )}
         </div>
       </div>
+
+      <SpecialRoundNewEvent special={special} />
 
       </div>
 

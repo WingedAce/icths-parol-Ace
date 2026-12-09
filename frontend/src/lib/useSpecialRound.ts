@@ -22,6 +22,9 @@ const START: SpecialRoundStatus = {
   durationMin: DEFAULT_DURATION_MIN,
   runStartedAt: null,
   test: null,
+  deadline: null,
+  scheduleVersion: 0,
+  eventId: "",
 };
 
 const sameTest = (
@@ -32,7 +35,7 @@ const sameTest = (
 // Reads the shared Special Round settings and keeps them fresh: every 30
 // seconds, and again whenever the tab becomes visible. The (large) song is
 // only downloaded when its version changes. If the database can't be reached
-// the last known values are kept (locked until the deadline if none yet).
+// the last known values are kept (locked, with no date, if none yet).
 export function useSpecialRound(pollMs: number = POLL_MS) {
   const [status, setStatus] = useState<SpecialRoundStatus>(START);
   const [song, setSong] = useState<SpecialSong | null>(null);
@@ -48,6 +51,9 @@ export function useSpecialRound(pollMs: number = POLL_MS) {
         prev.clockOffset === next.clockOffset &&
         prev.durationMin === next.durationMin &&
         prev.runStartedAt === next.runStartedAt &&
+        prev.deadline === next.deadline &&
+        prev.scheduleVersion === next.scheduleVersion &&
+        prev.eventId === next.eventId &&
         sameTest(prev.test, next.test)
           ? prev
           : next,

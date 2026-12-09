@@ -1,7 +1,9 @@
-// The Special Round's manual unlock, kept in Supabase so every device sees the
-// same state (see supabase/migrations/..._special_round.sql). The deadline is
-// NOT stored there: it is the fixed constant below, so a manual unlock or
-// lock can never move the countdown.
+// The Special Round's shared state, kept in Supabase so every device sees the
+// same thing (see supabase/migrations/..._special_round*.sql): the manual
+// unlock, the timer, the song and the SCHEDULED date the countdown ends. The
+// schedule is set by a developer (Developer Window) and can be changed at any
+// time. A manual unlock or lock never moves it, and saving a schedule always
+// locks the round again.
 
 import type { AudioAnalysis } from "../types";
 import { ensureSession, supabase } from "./supabase";
@@ -19,8 +21,7 @@ export type SpecialSong = {
   original?: AudioAnalysis;
 };
 
-// December 7, 2026, 3:00 PM Philippine Time (GMT+8, Asia/Manila).
-export const SPECIAL_ROUND_DEADLINE = Date.parse("2026-12-07T15:00:00+08:00");
+export { countdownAt, type Countdown } from "./specialSchedule";
 
 export type SpecialRoundStatus = {
   /** The developer's manual unlock switch. */
@@ -40,6 +41,15 @@ export type SpecialRoundStatus = {
    * so for everyone else it is always null.
    */
   test: { active: boolean; startedAt: number | null } | null;
+  /**
+   * When the countdown ends (ms since 1970, set in Asia/Manila time by a
+   * developer); null while no date has been set.
+   */
+  deadline: number | null;
+  /** Counts the schedule saves; sent back so two developers can't clash. */
+  scheduleVersion: number;
+  /** Changes every time a completely new Special Round event is started. */
+  eventId: string;
 };
 
 export async function fetchSpecialRoundStatus(): Promise<SpecialRoundStatus> {
@@ -55,6 +65,9 @@ export async function fetchSpecialRoundStatus(): Promise<SpecialRoundStatus> {
     duration_min?: number;
     run_started_at?: number | null;
     test?: { active?: boolean; started_at?: number | null } | null;
+    deadline_ms?: number | null;
+    schedule_version?: number;
+    event_id?: string;
   } | null;
   // Prefer the exact millisecond clock; fall back to the older timestamp.
   const serverNow =
@@ -80,7 +93,81 @@ export async function fetchSpecialRoundStatus(): Promise<SpecialRoundStatus> {
             typeof raw.test.started_at === "number" ? raw.test.started_at : null,
         }
       : null,
+    deadline: typeof raw?.deadline_ms === "number" ? raw.deadline_ms : null,
+    scheduleVersion:
+      typeof raw?.schedule_version === "number" ? raw.schedule_version : 0,
+    eventId: typeof raw?.event_id === "string" ? raw.event_id : "",
   };
+}
+
+/** Thrown when another developer saved a schedule after this one was loaded. */
+export class ScheduleConflictError extends Error {
+  constructor() {
+    super("The schedule was changed by someone else.");
+    this.name = "ScheduleConflictError";
+  }
+}
+
+/**
+ * Developer only (the database checks is_admin()). Sets or changes the moment
+ * the countdown ends. It also LOCKS the Special Round again (the system
+ * confirmation / unlock is needed once the countdown ends). It never touches
+ * songs, keyframes, the timer length or a test run.
+ */
+export async function setSpecialRoundSchedule(
+  targetMs: number,
+  expectedVersion: number,
+): Promise<void> {
+  await ensureSession();
+  const { error } = await supabase.rpc("special_round_schedule_set", {
+    p_target_ms: targetMs,
+    p_expected_version: expectedVersion,
+  });
+  if (error) {
+    if (error.message?.includes("schedule_conflict")) {
+      throw new ScheduleConflictError();
+    }
+    throw error;
+  }
+  void notifySpecialRoundChanged();
+}
+
+/**
+ * Developer only. Removes the date (back to "no date set"). Like every schedule
+ * change it locks the round again; it erases nothing.
+ */
+export async function clearSpecialRoundSchedule(
+  expectedVersion: number,
+): Promise<void> {
+  await ensureSession();
+  const { error } = await supabase.rpc("special_round_schedule_clear", {
+    p_expected_version: expectedVersion,
+  });
+  if (error) {
+    if (error.message?.includes("schedule_conflict")) {
+      throw new ScheduleConflictError();
+    }
+    throw error;
+  }
+  void notifySpecialRoundChanged();
+}
+
+/**
+ * Developer only. Starts a completely new Special Round event: erases every
+ * group's Special Round work (and nothing else), locks the round, clears the
+ * date and any test run. The shared song is kept. All or nothing.
+ */
+export async function startNewSpecialRoundEvent(): Promise<{
+  deletedSlots: number;
+}> {
+  await ensureSession();
+  const { data, error } = await supabase.rpc("special_round_new_event", {
+    p_confirm: "NEW EVENT",
+  });
+  if (error) throw error;
+  void notifySpecialRoundChanged();
+  const raw = data as { deleted_slots?: number } | null;
+  return { deletedSlots: raw?.deleted_slots ?? 0 };
 }
 
 /** Developer only (the database checks is_admin()). Sets the round length for every group. */
@@ -149,24 +236,3 @@ export async function removeSpecialRoundSongAndKeyframes(): Promise<void> {
   if (error) throw error;
 }
 
-export type Countdown = {
-  days: number;
-  hours: number;
-  minutes: number;
-  seconds: number;
-  /** True once the deadline has been reached. */
-  done: boolean;
-};
-
-/** Time left until the fixed deadline, never negative. */
-export function countdownAt(now: number): Countdown {
-  const left = Math.max(0, SPECIAL_ROUND_DEADLINE - now);
-  const total = Math.floor(left / 1000);
-  return {
-    days: Math.floor(total / 86400),
-    hours: Math.floor((total % 86400) / 3600),
-    minutes: Math.floor((total % 3600) / 60),
-    seconds: total % 60,
-    done: left <= 0,
-  };
-}

@@ -2,11 +2,12 @@ import { useState } from "react";
 
 import logo from "../assets/logo.png";
 import { useServerNow } from "../lib/useSpecialRound";
+import { setSpecialRoundTest } from "../lib/specialRound";
 import {
   countdownAt,
-  setSpecialRoundTest,
-  SPECIAL_ROUND_DEADLINE,
-} from "../lib/specialRound";
+  deadlineReached,
+  formatDeadline,
+} from "../lib/specialSchedule";
 
 const pad = (n: number) => String(n).padStart(2, "0");
 
@@ -73,26 +74,44 @@ function TestRunStart({ onChanged }: { onChanged: () => void }) {
 }
 
 // The Special Round screen, shown while groups can't use the round yet.
-//  - Before the deadline: logo, lock, LOCKED and a live countdown.
-//  - After the deadline: the countdown has ended, but the start time is not
+//  - No date set yet: logo, lock and LOCKED, with no countdown.
+//  - Before the scheduled date: logo, lock, LOCKED and a live countdown.
+//  - After the scheduled date: the countdown has ended, but the start time is not
 //    known in advance, so groups wait for the system's confirmation (a
 //    developer turning on "Unlock Special Round"). The page then opens by
 //    itself, no refresh needed.
 // `now` is the server-adjusted clock, ticking once a second.
 export default function SpecialRoundPanel({
   clockOffset,
+  deadline,
   isAdmin = false,
   onTestChanged,
 }: {
   clockOffset: number;
+  /** When the countdown ends (set by a developer); null = no date set yet. */
+  deadline: number | null;
   /** A signed-in developer: shows the TEST RUN button. */
   isAdmin?: boolean;
   /** Called after TEST RUN starts, so the page re-reads the shared state. */
   onTestChanged?: () => void;
 }) {
   const now = useServerNow(true, clockOffset);
-  const open = now >= SPECIAL_ROUND_DEADLINE;
-  const left = countdownAt(now);
+  const open = deadlineReached(deadline, now);
+  const left = countdownAt(now, deadline);
+
+  if (deadline === null) {
+    return (
+      <section className="sr-locked" aria-label="Special Round locked">
+        <img src={logo} alt="I-PAROL SYNAPSE logo" draggable={false} className="sr-logo" />
+        <div className="sr-lock" aria-hidden="true">
+          <LockIcon />
+        </div>
+        <h2 className="sr-locked-label">LOCKED</h2>
+        <p className="sr-until">The Special Round date has not been set yet.</p>
+        {isAdmin && <TestRunStart onChanged={() => onTestChanged?.()} />}
+      </section>
+    );
+  }
 
   if (open) {
     return (
@@ -142,13 +161,7 @@ export default function SpecialRoundPanel({
       </div>
 
       <p className="sr-until">
-        Unlocks{" "}
-        {new Date(SPECIAL_ROUND_DEADLINE).toLocaleString("en-US", {
-          timeZone: "Asia/Manila",
-          dateStyle: "long",
-          timeStyle: "short",
-        })}{" "}
-        (Philippine Time)
+        Countdown ends {formatDeadline(deadline)} (Philippine Time)
       </p>
       {isAdmin && <TestRunStart onChanged={() => onTestChanged?.()} />}
     </section>

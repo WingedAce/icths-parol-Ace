@@ -51,11 +51,7 @@ import { useTimedSession, TIMED_MINUTES } from "../lib/timedSession";
 import type { TimedMinutes } from "../lib/timedSession";
 import type { PracticeMode } from "../components/PracticeHome";
 import { useReached, useSpecialRound } from "../lib/useSpecialRound";
-import {
-  setSpecialRoundTest,
-  SPECIAL_ROUND_DEADLINE,
-  SPECIAL_SONG_ID,
-} from "../lib/specialRound";
+import { setSpecialRoundTest, SPECIAL_SONG_ID } from "../lib/specialRound";
 import { activeRun, runBeginsAt, runEndsAt } from "../lib/specialTimer";
 import { useIsAdmin } from "../lib/useIsAdmin";
 import {
@@ -274,10 +270,9 @@ function WorkspacePage() {
   );
   const specialCountdown =
     specialPlaying && specialRun != null && !specialLeadOver;
-  const specialOfficial = useReached(
-    SPECIAL_ROUND_DEADLINE,
-    special.clockOffset,
-  );
+  // The green "Official" label: only once the scheduled countdown has ended
+  // (never before it, and never while no date is set).
+  const specialOfficial = useReached(special.deadline, special.clockOffset);
   const [endingTest, setEndingTest] = useState(false);
   // Round 3 Preview: editing the intro's keyframes instead of the song's.
   const [editingIntro, setEditingIntro] = useState(false);
@@ -1227,6 +1222,7 @@ async function handleFile(
             {specialGate && (
               <SpecialRoundPanel
                 clockOffset={special.clockOffset}
+                deadline={special.deadline}
                 isAdmin={isAdmin}
                 onTestChanged={() => void special.refresh()}
               />
