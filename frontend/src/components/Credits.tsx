@@ -23,10 +23,20 @@ const GROUPS: CreditGroup[] = [
     ],
   },
   {
+    title: "TECHNICALS & DESIGNS",
+    names: [
+      { name: "Gabriel Puyo" },
+      { name: "Kalix Cruz" },
+      { name: "Raine Cayanan" },
+      { name: "Kashmiere Alberto" },
+      { name: "Caleb Prin" },
+      { name: "Anjhella Gabriel" },
+    ],
+  },
+  {
     title: "Testers",
     names: [
       { name: "JM Co" },
-      { name: "Caleb Prin" },
       { name: "Glenn De Guzman" },
       { name: "Lacus Ayson" },
       { name: "Immanuel Mortera" },
