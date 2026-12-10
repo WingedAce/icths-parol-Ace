@@ -23,7 +23,7 @@ const GROUPS: CreditGroup[] = [
     ],
   },
   {
-    title: "TECHNICALS & DESIGNS",
+    title: "Technicals & Designs",
     names: [
       { name: "Gabriel Puyo" },
       { name: "Kalix Cruz" },
